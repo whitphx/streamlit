@@ -74,7 +74,7 @@ dependencies = [
   "pandas>=1.5.3,<4",
   # 9.2.0 is the first release that publishes Python 3.11 wheels.
   "pillow>=9.2.0,<14",
-  "pydeck>=0.8.0b4,<1",
+  # "pydeck>=0.8.0b4,<1", # HACK: For stlite, excluded (was SNOWPARK_CONDA_EXCLUDED_DEPENDENCIES in setup.py)
   # Release builds generate Python protobuf code with protoc 26.1, whose
   # corresponding minimum runtime version is protobuf 5.26.1.
   "protobuf>=5.26.1,<8",
@@ -87,23 +87,23 @@ dependencies = [
   # PyArrow 25.0.0 can segfault when first imported from a short-lived worker thread.
   # See https://github.com/apache/arrow/issues/50471.
   "pyarrow>=12.0.0,!=25.0.0,<27",
-  "requests>=2.27,<3",
+  # "requests>=2.27,<3", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # Starlette requires typing-extensions >= 4.10.
   "typing-extensions>=4.10.0,<5",
   # ASGI web-framework. 0.46.0 is the first version whose `GZipMiddleware`
   # excludes `DEFAULT_EXCLUDED_CONTENT_TYPES` (e.g. `text/event-stream`) from
   # compression, which our gzip wrapper relies on.
-  "starlette>=0.46.0,<2",
+  # "starlette>=0.46.0,<2", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # ASGI server:
-  "uvicorn>=0.30.0,<1",
+  # "uvicorn>=0.30.0,<1", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # Required by starlette:
-  "anyio>=4.0.0,<5",
+  # "anyio>=4.0.0,<5", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # Required for file-upload support:
-  "python-multipart>=0.0.10,<1",
+  # "python-multipart>=0.0.10,<1", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # Required for websocket support:
-  "websockets>=12.0.0,<18",
+  # "websockets>=12.0.0,<18", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # Required for cookie signing:
-  "itsdangerous>=2.1.2,<3",
+  # "itsdangerous>=2.1.2,<3", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # watchdog compiles a C extension on macOS, so installing without a matching
   # wheel needs Xcode Command Line Tools. Check for macOS wheels before adding a
   # new Python version. 2.2.0 is the first release with Python 3.11 macOS wheels.

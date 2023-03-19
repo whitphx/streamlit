@@ -1,4 +1,5 @@
 # Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+# Copyright (c) Yuichiro Tachibana (Tsuchiya) (2022-2026)
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,8 +21,10 @@ import inspect
 import sys
 import threading
 import types
+from collections.abc import Awaitable
 from contextlib import contextmanager, nullcontext
 from enum import Enum
+from inspect import CO_COROUTINE
 from timeit import default_timer as timer
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
@@ -172,7 +175,7 @@ stuck in a loop with no st.* interrupt points. Consequences:
 # is designed to leverage our original v1 version of multi-page apps. This
 # function will be called to run the script in lieu of the main script. This
 # function simulates the v1 setup using the modern v2 commands (st.navigation)
-def _mpa_v1(main_script_path: str) -> None:
+async def _mpa_v1(main_script_path: str) -> None:
     from pathlib import Path
 
     from streamlit.commands.navigation import PageType, _navigation
@@ -209,7 +212,9 @@ def _mpa_v1(main_script_path: str) -> None:
         expanded=False,
     )
 
-    page.run()
+    maybe_awaitable = page.run()
+    if isinstance(maybe_awaitable, Awaitable):
+        await maybe_awaitable
 
 
 class ScriptRunner:
@@ -472,7 +477,7 @@ class ScriptRunner:
                 # request that we'll handle immediately. When the script finishes,
                 # it's possible that another request has come in that we need to
                 # handle, which is why we call _run_script in a loop.
-                self._run_script(request.rerun_data)
+                await self._run_script(request.rerun_data)
                 request = self._requests.on_scriptrunner_ready()
 
             if request.type != ScriptRequestType.STOP:  # pragma: no cover - defensive
@@ -638,7 +643,7 @@ class ScriptRunner:
         finally:
             self._execing = False
 
-    def _run_script(self, rerun_data: RerunData) -> None:
+    async def _run_script(self, rerun_data: RerunData) -> None:
         """Run our script.
 
         Parameters
@@ -850,7 +855,7 @@ class ScriptRunner:
                 # assume is the main script directory.
                 module.__dict__["__file__"] = script_path
 
-            def code_to_exec(
+            async def code_to_exec(
                 code: Any = code,
                 module: types.ModuleType | None = module,
                 ctx: ScriptRunContext = ctx,
@@ -1002,7 +1007,10 @@ class ScriptRunner:
                             if self._script_entrypoint is not None:
                                 _invoke_script_entrypoint(self._script_entrypoint)
                             elif self._pages_manager.is_pages_directory_enabled:
-                                _mpa_v1(self._main_script_path)
+                                await _mpa_v1(self._main_script_path)
+                            elif code.co_flags & CO_COROUTINE:
+                                # The source code includes top-level awaits, so the compiled code object is a coroutine.
+                                await eval(code, cast("types.ModuleType", module).__dict__)  # noqa: S307
                             else:
                                 exec(code, cast("types.ModuleType", module).__dict__)  # noqa: S102
                             with _recording_parallel_fragment_wait(ctx):
@@ -1032,7 +1040,7 @@ class ScriptRunner:
                 rerun_exception_data,
                 premature_stop,
                 uncaught_exception,
-            ) = exec_func_with_error_handling(code_to_exec, ctx)
+            ) = await exec_func_with_error_handling(code_to_exec, ctx)
             # setting the session state here triggers a yield-callback call
             # which reads self._requests and checks for rerun data
             self._session_state[SCRIPT_RUN_WITHOUT_ERRORS_KEY] = run_without_errors

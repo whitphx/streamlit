@@ -35,6 +35,8 @@ import {
 } from "@streamlit/lib"
 import { Logo } from "@streamlit/protobuf"
 
+import { useStliteResolvedLogo } from "@stlite/kernel/react"
+
 const LOG = getLogger("LogoComponent")
 
 // Map logo size to DynamicIcon size for consistent scaling. The map is
@@ -118,6 +120,7 @@ const LogoComponent = ({
     }
   }, [homePage, onPageChange, isOnHomePage])
 
+  appLogo = useStliteResolvedLogo(appLogo)
   if (!appLogo) {
     return null
   }

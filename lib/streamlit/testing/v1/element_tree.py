@@ -1,4 +1,5 @@
 # Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+# Copyright (c) Yuichiro Tachibana (Tsuchiya) (2022-2026)
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -4489,7 +4490,7 @@ class ElementTree(Block):
 
         return ws
 
-    def run(self, *, timeout: float | None = None) -> AppTest:
+    async def run(self, *, timeout: float | None = None) -> AppTest:
         """Run the script with updated widget values.
 
         Parameters
@@ -4504,7 +4505,7 @@ class ElementTree(Block):
         form_clears = _form_clear_flags(self)
         fragment_id = _interaction_fragment_id(self, submitted)
         widget_states = self.get_widget_states()
-        result = self._runner._run(
+        result = await self._runner._run(
             widget_states, timeout=timeout, fragment_id=fragment_id
         )
         _record_submitted_form_clears(self._runner, submitted, form_clears)

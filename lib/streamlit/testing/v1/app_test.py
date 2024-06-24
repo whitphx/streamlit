@@ -1,4 +1,5 @@
 # Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+# Copyright (c) Yuichiro Tachibana (Tsuchiya) (2022-2026)
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -629,7 +630,7 @@ class AppTest:
 
         return AppTest(path, default_timeout=default_timeout)
 
-    def _run(
+    async def _run(
         self,
         widget_state: WidgetStates | None = None,
         timeout: float | None = None,
@@ -723,7 +724,7 @@ class AppTest:
             # "" would substitute the main-script hash, which does not match
             # the url-path hash a multipage app finished on.
             requested_page_hash = self._page_hash or self._finished_page_script_hash
-            self._tree = script_runner.run(
+            self._tree = await script_runner.run(
                 widget_state,
                 self.query_params,
                 timeout,
@@ -810,7 +811,7 @@ class AppTest:
                 )
                 script_runner.register_file(file_rec)
 
-    def run(self, *, timeout: float | None = None) -> AppTest:
+    async def run(self, *, timeout: float | None = None) -> AppTest:
         """Run the script from the current state.
 
         This is equivalent to manually rerunning the app or the rerun that
@@ -843,7 +844,7 @@ class AppTest:
             self
 
         """
-        return self._tree.run(timeout=timeout)
+        return await self._tree.run(timeout=timeout)
 
     def switch_page(self, page_path: str) -> AppTest:
         """Switch to a file-based page relative to the app's main script.

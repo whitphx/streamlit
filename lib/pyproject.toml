@@ -90,26 +90,20 @@ dependencies = [
   # "requests>=2.27,<3", # HACK: For stlite, comment out as it's not Pyodide-compatible
   # Starlette requires typing-extensions >= 4.10.
   "typing-extensions>=4.10.0,<5",
-  # ASGI web-framework: required at runtime because Streamlit 1.57.0's
-  # streamlit/__init__.py imports streamlit.starlette → starlette_app.App.
-  # The package is pure-Python and works in Pyodide.
-  # 0.46.0 is the first version whose `GZipMiddleware` excludes
-  # `DEFAULT_EXCLUDED_CONTENT_TYPES` (e.g. `text/event-stream`) from
+  # ASGI web-framework. 0.46.0 is the first version whose `GZipMiddleware`
+  # excludes `DEFAULT_EXCLUDED_CONTENT_TYPES` (e.g. `text/event-stream`) from
   # compression, which our gzip wrapper relies on.
   "starlette>=0.46.0,<2",
-  # Required by starlette (pure Python, Pyodide-compatible).
+  # ASGI server:
+  # "uvicorn>=0.30.0,<1", # HACK: For stlite, comment out as the worker drives the ASGI app directly
+  # Required by starlette:
   "anyio>=4.0.0,<5",
-  # Required for file-upload support (pure Python, Pyodide-compatible).
+  # Required for file-upload support:
   "python-multipart>=0.0.10,<1",
-  # Required for cookie signing in Starlette's SessionMiddleware
-  # (pure Python, Pyodide-compatible).
+  # Required for websocket support:
+  # "websockets>=12.0.0,<18", # HACK: For stlite, comment out as the JS worker is the WebSocket peer
+  # Required for cookie signing:
   "itsdangerous>=2.1.2,<3",
-  # ASGI server: not needed — the Stlite worker drives the ASGI app
-  # directly and never opens a real socket.
-  # "uvicorn>=0.30.0,<1", # HACK: For stlite, comment out as not needed.
-  # Server-side websocket library: not needed — the JS worker is the
-  # WebSocket peer.
-  # "websockets>=12.0.0,<18", # HACK: For stlite, comment out as not needed.
   # watchdog compiles a C extension on macOS, so installing without a matching
   # wheel needs Xcode Command Line Tools. Check for macOS wheels before adding a
   # new Python version. 2.2.0 is the first release with Python 3.11 macOS wheels.
@@ -158,8 +152,9 @@ all = [
   "rich>=11.0.0",
 ]
 
-[project.scripts]
-streamlit = "streamlit.web.cli:main"
+# Stlite: dropped the `streamlit` console script — its entry point is
+# streamlit.web.cli, which [tool.setuptools.packages.find] excludes from the
+# wheel.
 
 [project.urls]
 Homepage = "https://streamlit.io"
@@ -174,7 +169,15 @@ zip-safe = false
 include-package-data = true
 
 [tool.setuptools.packages.find]
-exclude = ["tests", "tests.*", "streamlit.web", "streamlit.web.*"]
+exclude = [
+  "tests",
+  "tests.*",
+  # Stlite: streamlit.web.cli pulls in click + uvicorn (not Pyodide-compatible)
+  # and is only used to launch the Tornado/Starlette server, which the JS worker
+  # bypasses. The rest of streamlit.web (notably streamlit.web.server.starlette
+  # and streamlit.web.bootstrap) is shipped and called directly via ASGI.
+  "streamlit.web.cli",
+]
 
 # PEP 561: https://mypy.readthedocs.io/en/stable/installed_packages.html
 [tool.setuptools.package-data]

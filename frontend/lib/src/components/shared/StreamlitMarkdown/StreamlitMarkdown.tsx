@@ -71,6 +71,8 @@ import type { EmotionTheme } from "~lib/theme/types"
 import { convertRemToPx } from "~lib/theme/utils"
 import { BLOCKED_LINK_URI, isDangerousLinkUri } from "~lib/util/UriUtil"
 
+import { useStliteMediaObjectUrl } from "@stlite/kernel/react"
+
 import {
   StyledHeadingActionElements,
   StyledHeadingText,
@@ -685,11 +687,15 @@ export const CustomMediaTag: FC<
   JSX.IntrinsicElements["img" | "video" | "audio"] &
     ReactMarkdownProps & { node: Element }
 > = ({ node, ...props }) => {
-  const crossOrigin = useCrossOriginAttribute(props.src)
+  // Stlite: resolve URLs the Streamlit server serves, such as
+  // `./app/static/...`, through the kernel.
+  const src = useStliteMediaObjectUrl(props.src)
+  const crossOrigin = useCrossOriginAttribute(src)
   const Tag = node.tagName
 
   const attributes = {
     ...props,
+    src,
     crossOrigin,
   }
   return <Tag {...attributes} />

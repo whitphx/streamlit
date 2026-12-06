@@ -71,7 +71,7 @@ import type { EmotionTheme } from "~lib/theme/types"
 import { convertRemToPx } from "~lib/theme/utils"
 import { BLOCKED_LINK_URI, isDangerousLinkUri } from "~lib/util/UriUtil"
 
-import { useStliteMediaObjectUrl } from "@stlite/kernel/react"
+import { useStliteMediaSrc } from "@stlite/kernel/react"
 
 import {
   StyledHeadingActionElements,
@@ -688,8 +688,10 @@ export const CustomMediaTag: FC<
     ReactMarkdownProps & { node: Element }
 > = ({ node, ...props }) => {
   // Stlite: resolve URLs the Streamlit server serves, such as
-  // `./app/static/...`, through the kernel.
-  const src = useStliteMediaObjectUrl(props.src)
+  // `./app/static/...`, through the kernel. No `src` is set until then, so
+  // the raw URL isn't requested from the hosting web server, which doesn't
+  // serve it.
+  const src = useStliteMediaSrc(props.src)
   const crossOrigin = useCrossOriginAttribute(src)
   const Tag = node.tagName
 

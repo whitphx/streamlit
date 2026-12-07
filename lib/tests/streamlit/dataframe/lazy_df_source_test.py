@@ -538,3 +538,29 @@ def test_resolve_lazy_source_raises_for_unevaluated_object_without_adapter() -> 
     ):
         with pytest.raises(StreamlitAPIException, match="no lazy adapter"):
             resolve_lazy_source(object(), True, is_selection_activated=False)
+
+
+@pytest.mark.require_integration
+def test_in_memory_polars_source_falls_back_on_panic() -> None:
+    """A Polars panic in ``to_arrow()`` falls back to the Arrow PyCapsule interface.
+
+    Stlite: Polars on Pyodide can panic in ``to_arrow()`` for sorted or filtered
+    frames (https://github.com/whitphx/stlite/issues/2101,
+    https://github.com/xlwings/polars-pyodide/issues/3).
+    """
+    import polars as pl
+
+    class _FakePyO3PanicException(BaseException):
+        pass
+
+    _FakePyO3PanicException.__module__ = "pyo3_runtime"
+    _FakePyO3PanicException.__name__ = "PanicException"
+
+    def _raise_panic(*_args: object, **_kwargs: object) -> object:
+        raise _FakePyO3PanicException("capacity overflow")
+
+    df = pl.DataFrame({"a": [3, 1, 2], "b": ["x", "y", "z"]})
+    with patch.object(pl.DataFrame, "to_arrow", _raise_panic):
+        source = dataframe_source._in_memory_source_from_polars(df)
+
+    assert source.row_count == 3

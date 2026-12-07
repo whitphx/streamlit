@@ -609,7 +609,33 @@ def _polars_to_pandas(data: Any) -> DataFrame:
             "interface",
             exc_info=True,
         )
-        return cast("DataFrame", _polars_to_arrow_table(data).to_pandas())
+        table = _signed_dictionary_indices(_polars_to_arrow_table(data))
+        return cast("DataFrame", table.to_pandas())
+
+
+def _signed_dictionary_indices(table: pa.Table) -> pa.Table:
+    """Cast top-level dictionary columns with unsigned indices to int64 indices.
+
+    Stlite: Polars exports Categorical and Enum columns as dictionaries with
+    unsigned indices, which PyArrow < 23 cannot convert to Pandas
+    ("Converting unsigned dictionary indices to pandas not yet supported").
+    Polars' own ``to_pandas()`` handles this, but the panic fallback above goes
+    through PyArrow's ``to_pandas()`` instead.
+    """
+    import pyarrow as pa
+
+    for i, field in enumerate(table.schema):
+        field_type = field.type
+        if pa.types.is_dictionary(field_type) and pa.types.is_unsigned_integer(
+            field_type.index_type
+        ):
+            signed_type = pa.dictionary(
+                pa.int64(), field_type.value_type, field_type.ordered
+            )
+            table = table.set_column(
+                i, field.with_type(signed_type), table.column(i).cast(signed_type)
+            )
+    return table
 
 
 def convert_anything_to_pandas_df(

@@ -2034,7 +2034,14 @@ def test_polars_to_pandas_falls_back_on_panic() -> None:
     """A Polars panic in to_pandas() falls back to the Arrow PyCapsule interface."""
     import polars as pl
 
-    df = pl.DataFrame({"a": [3, 1, 2], "b": ["x", "y", "z"]})
+    df = pl.DataFrame(
+        {
+            "a": [3, 1, 2],
+            "b": ["x", "y", "z"],
+            "c": pl.Series(["u", "v", "u"], dtype=pl.Categorical),
+            "d": pl.Series(["e1", "e2", "e1"], dtype=pl.Enum(["e1", "e2"])),
+        }
+    )
     series = pl.Series("s", ["p", "q"])
     lazy = df.lazy()
 
@@ -2051,6 +2058,37 @@ def test_polars_to_pandas_falls_back_on_panic() -> None:
     assert series_result.columns.tolist() == ["s"]
     assert series_result["s"].tolist() == ["p", "q"]
     assert lazy_result["b"].tolist() == ["x", "y", "z"]
+    assert isinstance(df_result["c"].dtype, pd.CategoricalDtype)
+    assert df_result["c"].tolist() == ["u", "v", "u"]
+    assert isinstance(df_result["d"].dtype, pd.CategoricalDtype)
+    assert df_result["d"].tolist() == ["e1", "e2", "e1"]
+
+
+def test_signed_dictionary_indices_casts_unsigned_indices() -> None:
+    """Unsigned dictionary indices (as Polars exports them) become int64.
+
+    PyArrow < 23 cannot convert unsigned dictionary indices to Pandas, which the
+    Polars panic fallback relies on.
+    """
+    unsigned = pa.DictionaryArray.from_arrays(
+        pa.array([1, 0, 1], type=pa.uint32()), pa.array(["u", "v"]), ordered=True
+    )
+    signed = pa.DictionaryArray.from_arrays(
+        pa.array([0, 0], type=pa.int8()), pa.array(["w"])
+    )
+    table = pa.table({"a": [1, 2, 3], "c": unsigned, "s": signed.take([0, 0, 0])})
+
+    result = dataframe_util._signed_dictionary_indices(table)
+
+    assert result.schema.field("a").type == pa.int64()
+    assert result.schema.field("c").type == pa.dictionary(
+        pa.int64(), pa.string(), ordered=True
+    )
+    assert result.schema.field("s").type == pa.dictionary(pa.int8(), pa.string())
+    assert result.column("c").to_pylist() == ["v", "u", "v"]
+    pandas_df = result.to_pandas()
+    assert pandas_df["c"].tolist() == ["v", "u", "v"]
+    assert pandas_df["c"].cat.ordered
 
 
 @pytest.mark.require_integration

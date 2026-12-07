@@ -2014,6 +2014,7 @@ def test_polars_to_arrow_bytes_falls_back_on_panic() -> None:
     """A Polars panic in to_arrow() falls back to the Arrow PyCapsule interface.
 
     Stlite: the Pyodide build of Polars panics on filtered/sorted string columns.
+    See https://github.com/xlwings/polars-pyodide/issues/3
     """
     import polars as pl
 

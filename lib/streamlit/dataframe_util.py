@@ -577,7 +577,8 @@ def _polars_to_arrow_table(data: Any) -> pa.Table:
     string columns were produced by a filter, sort or gather.
     Exporting via the Arrow PyCapsule interface does not hit that code path,
     so we fall back to it in that case.
-    See https://github.com/whitphx/stlite/issues/2101
+    See https://github.com/whitphx/stlite/issues/2101 and the upstream report
+    https://github.com/xlwings/polars-pyodide/issues/3
     """
     import pyarrow as pa
 

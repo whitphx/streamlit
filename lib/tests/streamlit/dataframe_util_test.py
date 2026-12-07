@@ -1995,3 +1995,75 @@ def test_convert_pandas_df_to_polars_and_xarray_formats_with_mocked_backends(
         (arg,) = fake_xr.DataArray.from_series.call_args.args
         assert isinstance(arg, pd.Series)
         pd.testing.assert_series_equal(arg, pdf.iloc[:, 0])
+
+
+class _FakePyO3PanicException(BaseException):
+    """Mimics ``pyo3_runtime.PanicException``, which derives from BaseException."""
+
+
+_FakePyO3PanicException.__name__ = "PanicException"
+_FakePyO3PanicException.__module__ = "pyo3_runtime"
+
+
+def _raise_polars_panic(*_args: Any, **_kwargs: Any) -> Any:
+    raise _FakePyO3PanicException("capacity overflow")
+
+
+@pytest.mark.require_integration
+def test_polars_to_arrow_bytes_falls_back_on_panic() -> None:
+    """A Polars panic in to_arrow() falls back to the Arrow PyCapsule interface.
+
+    Stlite: the Pyodide build of Polars panics on filtered/sorted string columns.
+    """
+    import polars as pl
+
+    df = pl.DataFrame({"a": [3, 1, 2], "b": ["x", "y", "z"]}).sort("b")
+
+    with patch.object(pl.DataFrame, "to_arrow", _raise_polars_panic):
+        result = dataframe_util.convert_anything_to_arrow_bytes(df)
+
+    table = pa.RecordBatchStreamReader(result).read_all()
+    assert table.column_names == ["a", "b"]
+    assert table.column("a").to_pylist() == [3, 1, 2]
+    assert table.column("b").to_pylist() == ["x", "y", "z"]
+
+
+@pytest.mark.require_integration
+def test_polars_to_pandas_falls_back_on_panic() -> None:
+    """A Polars panic in to_pandas() falls back to the Arrow PyCapsule interface."""
+    import polars as pl
+
+    df = pl.DataFrame({"a": [3, 1, 2], "b": ["x", "y", "z"]})
+    series = pl.Series("s", ["p", "q"])
+    lazy = df.lazy()
+
+    with (
+        patch.object(pl.DataFrame, "to_pandas", _raise_polars_panic),
+        patch.object(pl.DataFrame, "to_arrow", _raise_polars_panic),
+    ):
+        df_result = dataframe_util.convert_anything_to_pandas_df(df)
+        series_result = dataframe_util.convert_anything_to_pandas_df(series)
+        lazy_result = dataframe_util.convert_anything_to_pandas_df(lazy)
+
+    assert df_result["a"].tolist() == [3, 1, 2]
+    assert df_result["b"].tolist() == ["x", "y", "z"]
+    assert series_result.columns.tolist() == ["s"]
+    assert series_result["s"].tolist() == ["p", "q"]
+    assert lazy_result["b"].tolist() == ["x", "y", "z"]
+
+
+@pytest.mark.require_integration
+def test_polars_conversion_does_not_swallow_other_errors() -> None:
+    """Only Polars panics trigger the fallback; other errors propagate."""
+    import polars as pl
+
+    df = pl.DataFrame({"a": [1, 2]})
+
+    def _raise_keyboard_interrupt(*_args: Any, **_kwargs: Any) -> Any:
+        raise KeyboardInterrupt
+
+    with (
+        patch.object(pl.DataFrame, "to_pandas", _raise_keyboard_interrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        dataframe_util.convert_anything_to_pandas_df(df)

@@ -288,7 +288,8 @@ def _in_memory_source_from_pandas(df: DataFrame) -> InMemoryDataframeSource:
 def _in_memory_source_from_polars(df: Any) -> InMemoryDataframeSource:
     # ``to_arrow`` is cheap for an already in-memory Polars DataFrame. ``df`` is
     # typed Any because Polars is an optional dependency without type stubs.
-    return InMemoryDataframeSource(df.to_arrow())
+    # Stlite: go through the fallback for the Polars panic on Pyodide.
+    return InMemoryDataframeSource(dataframe_util._polars_to_arrow_table(df))
 
 
 def _should_lazy_load_in_memory(lazy: bool | None, num_rows: int) -> bool:

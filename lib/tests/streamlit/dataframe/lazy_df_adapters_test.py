@@ -337,3 +337,29 @@ def test_polars_lazyframe_source_sort_avoids_user_column_name_collision() -> Non
     assert chunk.schema.names == ["k", internal_name]
     assert chunk.column("k").to_pylist() == [1, 2]
     assert chunk.column(internal_name).to_pylist() == ["user-b", "user-a"]
+
+
+@pytest.mark.require_integration
+def test_polars_lazyframe_load_rows_falls_back_on_panic() -> None:
+    """A Polars panic in ``to_arrow()`` falls back to the Arrow PyCapsule interface.
+
+    Stlite: Polars on Pyodide can panic in ``to_arrow()`` for sorted or filtered
+    frames (https://github.com/whitphx/stlite/issues/2101,
+    https://github.com/xlwings/polars-pyodide/issues/3).
+    """
+    import polars as pl
+
+    class _FakePyO3PanicException(BaseException):
+        pass
+
+    _FakePyO3PanicException.__module__ = "pyo3_runtime"
+    _FakePyO3PanicException.__name__ = "PanicException"
+
+    def _raise_panic(*_args: object, **_kwargs: object) -> object:
+        raise _FakePyO3PanicException("capacity overflow")
+
+    source = PolarsLazyFrameSource(pl.LazyFrame({"k": [2, 1, 3], "v": ["a", "b", "c"]}))
+    with patch.object(pl.DataFrame, "to_arrow", _raise_panic):
+        chunk = source.load_rows(0, 3, sort=SortSpec("k"))
+
+    assert chunk.column("v").to_pylist() == ["b", "a", "c"]

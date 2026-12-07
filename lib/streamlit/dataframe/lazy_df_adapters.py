@@ -100,7 +100,11 @@ class PolarsLazyFrameSource:
                 if self._schema is None:
                     # Collecting zero rows is cheap and yields the full Arrow
                     # schema without materializing data.
-                    self._schema = self._lf.head(0).collect().to_arrow().schema
+                    # Stlite: go through the fallback for the Polars panic on
+                    # Pyodide.
+                    self._schema = dataframe_util._polars_to_arrow_table(
+                        self._lf.head(0).collect()
+                    ).schema
         return self._schema
 
     @property
@@ -147,4 +151,7 @@ class PolarsLazyFrameSource:
                 descending=[sort.descending, False],
             ).drop(row_index_column)
         chunk = frame.slice(max(0, offset), max(0, limit)).collect()
-        return _align_to_schema(chunk.to_arrow(), self.schema)
+        # Stlite: go through the fallback for the Polars panic on Pyodide.
+        return _align_to_schema(
+            dataframe_util._polars_to_arrow_table(chunk), self.schema
+        )

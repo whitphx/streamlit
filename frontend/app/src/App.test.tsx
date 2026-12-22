@@ -10182,9 +10182,8 @@ describe("App", () => {
       }
 
       it.each([
-        // A regular base path keeps its trailing slash for the main page.
-        { basePath: "/foo", mainPageUrl: "/foo/" },
-        // A base path that ends in an HTML file keeps the main page at the file.
+        // Stlite: the main page URL has no trailing slash.
+        { basePath: "/foo", mainPageUrl: "/foo" },
         { basePath: "/app.html", mainPageUrl: "/app.html" },
       ])(
         "pushes $mainPageUrl for the main page at $basePath",

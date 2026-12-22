@@ -31,7 +31,6 @@ import functools
 import json
 import re
 import secrets
-import threading
 import time
 import zoneinfo
 from dataclasses import dataclass, field
@@ -50,7 +49,7 @@ from streamlit.runtime.agent.errors import AgentRequestError
 from streamlit.runtime.scriptrunner_utils.run_descriptor import RunDescriptor
 from streamlit.runtime.scriptrunner_utils.script_run_context import ThreadState
 from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
-    SCRIPT_RUN_CONTEXT_ATTR_NAME,
+    script_run_ctx_var,
 )
 from streamlit.runtime.session_manager import SessionClient
 from streamlit.runtime.state.query_params import (
@@ -1073,17 +1072,16 @@ def _script_ctx(ctx: ScriptRunContext) -> Generator[None, None, None]:
     session. The context drops every message, so an ``st.*`` command called
     there has no effect.
 
-    The context is cleared afterwards, because the executor reuses its threads
-    for unrelated work. ``ThreadState`` lives in the context variables
+    Stlite: the context lives in a ContextVar, not on a thread attribute (see
+    ``script_run_context_attr``). ``ThreadState`` lives in the context variables
     ``asyncio.to_thread`` copied for this call, so it never outlives it.
     """
-    thread = threading.current_thread()
-    setattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, ctx)
+    token = script_run_ctx_var.set(ctx)
     try:
         ThreadState.initialize(active_script_hash=ctx.pages_manager.main_script_hash)
         yield
     finally:
-        setattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, None)
+        script_run_ctx_var.reset(token)
 
 
 def _build_in_worker(

@@ -389,6 +389,9 @@ export class App extends PureComponent<Props, State> {
 
   private isInitializingConnectionManager: boolean = true
 
+  /** The path the page was loaded with, before any in-app navigation. */
+  private readonly initialPathname: string = window.location.pathname
+
   // Whether we have received a NewSession message after the latest rerun request.
   // This is used to ensure that we only increment the message cache run count after
   // we have received a NewSession message after the latest rerun request.
@@ -1742,8 +1745,12 @@ export class App extends PureComponent<Props, State> {
         const qs = queryString ? `?${queryString}` : ""
 
         const basePathPrefix = pathname === "/" ? "" : pathname
-        const pageSeparator =
-          pagePath === "" && HTML_FILE_PATH_RE.test(basePathPrefix) ? "" : "/"
+        // A host may serve the app at "/foo" but not at "/foo/". Keep the main
+        // page at the exact path if the page was loaded from there.
+        const isBasePathExact =
+          HTML_FILE_PATH_RE.test(basePathPrefix) ||
+          this.initialPathname === basePathPrefix
+        const pageSeparator = pagePath === "" && isBasePathExact ? "" : "/"
 
         const pageUrl = `${basePathPrefix}${pageSeparator}${pagePath}${qs}`
 

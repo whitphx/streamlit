@@ -10198,6 +10198,24 @@ describe("App", () => {
         }
       )
 
+      it.each([
+        { loadedPath: "/foo", mainPageUrl: "/foo" },
+        { loadedPath: "/foo/", mainPageUrl: "/foo/" },
+        // Loading a subpage doesn't tell which form the host serves.
+        { loadedPath: "/foo/page2", mainPageUrl: "/foo/" },
+      ])(
+        "returns to $mainPageUrl if the page was loaded at $loadedPath",
+        ({ loadedPath, mainPageUrl }) => {
+          window.history.replaceState({}, "", loadedPath)
+          renderAppAtBasePath("/foo")
+          window.history.replaceState({}, "", "/foo/page2")
+
+          navigateTo("page_script_hash")
+
+          expect(pushStateSpy).toHaveBeenLastCalledWith({}, "", mainPageUrl)
+        }
+      )
+
       it("puts other pages below a base path that ends in an HTML file", () => {
         renderAppAtBasePath("/app.html")
         window.history.replaceState({}, "", "/app.html")

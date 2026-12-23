@@ -59,7 +59,9 @@ import { StyledApp } from "@streamlit/app/src/styled-components"
 import getBrowserInfo from "@streamlit/app/src/util/getBrowserInfo"
 import {
   type AppConfig,
+  type AppConnectionManager,
   ConnectionManager,
+  type ConnectionManagerProps,
   ConnectionState,
   DefaultStreamlitEndpoints,
   type ErrorDetails,
@@ -69,6 +71,7 @@ import {
   parseUriIntoBaseParts,
   type ReceivedMessageSize,
   type StreamlitEndpoints,
+  type StreamlitEndpointsProps,
 } from "@streamlit/connection"
 import {
   AppRoot,
@@ -186,7 +189,19 @@ declare const PACKAGE_METADATA: {
   version: string
 }
 
-export interface Props {
+/**
+ * Lets a host that runs the app without a Streamlit server, such as Pyodide in
+ * a Web Worker, replace how the app talks to its backend. The app calls each
+ * function in place of the matching default constructor.
+ */
+export interface BackendOverrides {
+  createConnectionManager?: (
+    props: ConnectionManagerProps
+  ) => AppConnectionManager
+  createEndpoints?: (props: StreamlitEndpointsProps) => StreamlitEndpoints
+}
+
+export interface Props extends BackendOverrides {
   screenCast: ScreenCastHOC
   theme: ThemeManager
   streamlitExecutionStartedAt: number
@@ -357,7 +372,7 @@ export class App extends PureComponent<Props, State> {
 
   private readonly sessionEventDispatcher = new SessionEventDispatcher()
 
-  private connectionManager: ConnectionManager | null
+  private connectionManager: AppConnectionManager | null
 
   private readonly widgetMgr: WidgetStateManager
 
@@ -713,7 +728,7 @@ export class App extends PureComponent<Props, State> {
       printApp: this.printCallback,
     })
 
-    this.endpoints = new DefaultStreamlitEndpoints({
+    const endpointsProps: StreamlitEndpointsProps = {
       getServerUri: this.getBaseUriParts,
       csrfEnabled: true,
       sendClientError: (
@@ -732,7 +747,10 @@ export class App extends PureComponent<Props, State> {
           customComponentName,
         })
       },
-    })
+    }
+    this.endpoints =
+      props.createEndpoints?.(endpointsProps) ??
+      new DefaultStreamlitEndpoints(endpointsProps)
 
     this.uploadClient = new FileUploadClient({
       sessionInfo: this.sessionInfo,
@@ -845,7 +863,7 @@ export class App extends PureComponent<Props, State> {
 
     this.applyInitialHostConfig()
 
-    this.connectionManager = new ConnectionManager({
+    const connectionManagerProps: ConnectionManagerProps = {
       getLastSessionId: () => this.sessionInfo.last?.sessionId,
       endpoints: this.endpoints,
       onMessage: this.handleMessage,
@@ -922,7 +940,10 @@ export class App extends PureComponent<Props, State> {
         // Set the streamlit-lib specific config settings in LibConfigContext:
         this.setLibConfig(libConfig)
       },
-    })
+    }
+    this.connectionManager =
+      this.props.createConnectionManager?.(connectionManagerProps) ??
+      new ConnectionManager(connectionManagerProps)
 
     this.isInitializingConnectionManager = false
   }
@@ -2629,9 +2650,12 @@ export class App extends PureComponent<Props, State> {
     }
 
     // It's not a problem that we're mucking around with private fields since
-    // this is a test-only method anyway.
+    // this is a test-only method anyway. A host's own connection manager may
+    // not have them.
+    const connectionManager =
+      this.connectionManager as ConnectionManager | null
     // @ts-expect-error - test-only access to the private websocket message cache
-    this.connectionManager?.websocketConnection?.cache.messages.clear()
+    connectionManager?.websocketConnection?.cache.messages.clear()
   }
 
   /**

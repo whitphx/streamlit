@@ -35,7 +35,9 @@ import {
 } from "@streamlit/app/src/components/MainMenu/mainMenuTestHelpers"
 import { MetricsManager } from "@streamlit/app/src/MetricsManager"
 import {
+  type AppConnectionManager,
   ConnectionManager,
+  type ConnectionManagerProps,
   ConnectionState,
   DefaultStreamlitEndpoints,
   type ErrorDetails,
@@ -591,6 +593,43 @@ describe("App", () => {
       "data-test-script-state",
       ScriptRunState.COMPILATION_ERROR
     )
+  })
+
+  describe("backend overrides", () => {
+    it("uses the host's connection manager and endpoints", () => {
+      const endpoints = mockEndpoints()
+      const connectionManager: AppConnectionManager = {
+        isConnected: vi.fn(() => true),
+        getBaseUriParts: vi.fn(() => new URL("http://localhost/")),
+        sendMessage: vi.fn(),
+        incrementMessageCacheRunCount: vi.fn(),
+        getCachedMessageHashes: vi.fn(() => []),
+        disconnect: vi.fn(),
+        onHeartbeatSent: vi.fn(),
+        onHeartbeatAckReceived: vi.fn(),
+      }
+      const createEndpoints = vi.fn(() => endpoints)
+      const createConnectionManager = vi.fn(
+        (_props: ConnectionManagerProps) => connectionManager
+      )
+      vi.mocked(ConnectionManager).mockClear()
+      vi.mocked(DefaultStreamlitEndpoints).mockClear()
+
+      renderApp({ ...getProps(), createConnectionManager, createEndpoints })
+
+      expect(ConnectionManager).not.toHaveBeenCalled()
+      expect(DefaultStreamlitEndpoints).not.toHaveBeenCalled()
+      expect(createEndpoints).toHaveBeenCalledTimes(1)
+      expect(createConnectionManager).toHaveBeenCalledTimes(1)
+
+      const props = createConnectionManager.mock.calls[0][0]
+      expect(props.endpoints).toBe(endpoints)
+
+      act(() => {
+        props.connectionStateChanged(ConnectionState.CONNECTED)
+      })
+      expect(connectionManager.sendMessage).toHaveBeenCalled()
+    })
   })
 
   describe("streamlit server version changes", () => {

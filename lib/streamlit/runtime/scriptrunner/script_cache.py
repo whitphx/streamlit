@@ -14,11 +14,12 @@
 
 from __future__ import annotations
 
+import ast
 import os.path
 import threading
 from typing import Any
 
-from streamlit import config
+from streamlit import config, env_util
 from streamlit.runtime.scriptrunner import magic
 from streamlit.source_util import open_python_file
 
@@ -46,6 +47,9 @@ class ScriptCache:
 
         If the bytecode is not already in the cache, the script will be
         compiled first.
+
+        On Emscripten, a script can contain a top-level await. Its bytecode has the
+        ``inspect.CO_COROUTINE`` flag, and ``eval`` returns a coroutine for it.
 
         Raises
         ------
@@ -79,7 +83,9 @@ class ScriptCache:
                 # mode (as opposed to "eval" or "single").
                 mode="exec",
                 # Don't inherit any flags or "future" statements.
-                flags=0,
+                # On Emscripten, scripts run on the event loop and can only wait
+                # without blocking it by awaiting, so allow that at top level.
+                flags=(ast.PyCF_ALLOW_TOP_LEVEL_AWAIT if env_util.IS_EMSCRIPTEN else 0),
                 dont_inherit=1,
                 # Use the default optimization options.
                 optimize=-1,

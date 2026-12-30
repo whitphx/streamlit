@@ -189,9 +189,9 @@ class LocalScriptRunner(ScriptRunner):
             self._script_thread.join()
         self._close_owned_event_loop()
 
-    def _run_script_thread(self) -> None:
+    async def _run_script_thread(self) -> None:
         try:
-            super()._run_script_thread()
+            await super()._run_script_thread()
         finally:
             self._close_owned_event_loop()
 

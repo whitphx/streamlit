@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 from parameterized import parameterized
 
+from streamlit.coroutine_util import run_sync
 from streamlit.errors import FragmentHandledException
 from streamlit.runtime.forward_msg_queue import ForwardMsgQueue
 from streamlit.runtime.fragment import MemoryFragmentStorage
@@ -54,7 +55,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
         return super().setUp()
 
     def test_func_succeeds(self):
-        def test_func():
+        async def test_func():
             """Test function that does nothing and, thus, succeeds."""
             return 42
 
@@ -64,7 +65,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
             rerun_exception_data,
             premature_stop,
             uncaught_exception,
-        ) = exec_func_with_error_handling(test_func, self.ctx)
+        ) = run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         assert result == 42
         assert run_without_errors is True
@@ -75,7 +76,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
     def test_func_throws_rerun_exception(self):
         rerun_data = RerunData(query_string="foo")
 
-        def test_func():
+        async def test_func():
             """Test function that raises a RerunException."""
             raise RerunException(rerun_data)
 
@@ -85,7 +86,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
             rerun_exception_data,
             premature_stop,
             uncaught_exception,
-        ) = exec_func_with_error_handling(test_func, self.ctx)
+        ) = run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         assert run_without_errors is True
         assert rerun_exception_data == rerun_data
@@ -93,7 +94,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
         assert uncaught_exception is None
 
     def test_func_throws_stop_exception(self):
-        def test_func():
+        async def test_func():
             """Test function that raises a StopException."""
             raise StopException()
 
@@ -103,7 +104,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
             rerun_exception_data,
             premature_stop,
             uncaught_exception,
-        ) = exec_func_with_error_handling(test_func, self.ctx)
+        ) = run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         assert run_without_errors is True
         assert rerun_exception_data is None
@@ -112,7 +113,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
 
     @parameterized.expand([(ValueError), (TypeError), (RuntimeError), (Exception)])
     def test_func_throws_generic_exception(self, exception_type: type):
-        def test_func():
+        async def test_func():
             """Test function that raises a generic Exception."""
             raise exception_type()
 
@@ -122,7 +123,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
             rerun_exception_data,
             premature_stop,
             uncaught_exception,
-        ) = exec_func_with_error_handling(test_func, self.ctx)
+        ) = run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         assert run_without_errors is False
         assert rerun_exception_data is None
@@ -136,7 +137,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
         exec_func_with_error_handling must not re-report it as uncaught.
         """
 
-        def test_func() -> None:
+        async def test_func() -> None:
             raise FragmentHandledException(RuntimeError("inner"))
 
         (
@@ -145,7 +146,7 @@ class TestWrapInTryAndExec(unittest.TestCase):
             rerun_exception_data,
             premature_stop,
             uncaught_exception,
-        ) = exec_func_with_error_handling(test_func, self.ctx)
+        ) = run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         assert run_without_errors is False
         assert rerun_exception_data is None
@@ -180,10 +181,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         self.ctx.on_script_error = handler
         test_exception = ValueError("test error")
 
-        def test_func():
+        async def test_func():
             raise test_exception
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         handler.assert_called_once_with(test_exception)
         mock_log.assert_called_once_with(test_exception)
@@ -198,10 +199,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         handler = MagicMock(return_value=True)
         self.ctx.on_script_error = handler
 
-        def test_func():
+        async def test_func():
             raise ValueError("test error")
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         handler.assert_called_once()
         mock_log.assert_called_once()
@@ -220,10 +221,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         self.ctx.on_script_error = handler
         test_exception = ValueError("test error")
 
-        def test_func():
+        async def test_func():
             raise test_exception
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         handler.assert_called_once()
         mock_show.assert_called_once_with(test_exception)
@@ -242,10 +243,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         self.ctx.on_script_error = raising_handler
         test_exception = ValueError("original error")
 
-        def test_func():
+        async def test_func():
             raise test_exception
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         mock_logger.exception.assert_called_once_with(
             "on_script_error handler raised an exception"
@@ -261,10 +262,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         self.ctx.on_script_error = None
         test_exception = ValueError("test error")
 
-        def test_func():
+        async def test_func():
             raise test_exception
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         mock_log.assert_called_once_with(test_exception)
         mock_show.assert_called_once_with(test_exception)
@@ -278,10 +279,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         handler = MagicMock()
         self.ctx.on_script_error = handler
 
-        def test_func():
+        async def test_func():
             raise StopException()
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         handler.assert_not_called()
         mock_log.assert_not_called()
@@ -296,10 +297,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         handler = MagicMock()
         self.ctx.on_script_error = handler
 
-        def test_func():
+        async def test_func():
             raise RerunException(RerunData())
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         handler.assert_not_called()
         mock_log.assert_not_called()
@@ -319,10 +320,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         self.ctx.on_script_error = handler_that_stops
         test_exception = ValueError("original error")
 
-        def test_func():
+        async def test_func():
             raise test_exception
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         # Control-flow exceptions use warning-level logging with exc_info for debugging
         mock_logger.warning.assert_called_once_with(
@@ -347,10 +348,10 @@ class TestOnScriptErrorHandler(unittest.TestCase):
         self.ctx.on_script_error = handler_that_reruns
         test_exception = ValueError("original error")
 
-        def test_func():
+        async def test_func():
             raise test_exception
 
-        exec_func_with_error_handling(test_func, self.ctx)
+        run_sync(exec_func_with_error_handling(test_func, self.ctx))
 
         # Control-flow exceptions use warning-level logging with exc_info for debugging
         mock_logger.warning.assert_called_once_with(

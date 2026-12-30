@@ -23,12 +23,13 @@ import threading
 import time
 import unittest
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import MagicMock, PropertyMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
 
 import pytest
 from parameterized import parameterized
 
 import streamlit as st
+from streamlit.coroutine_util import run_sync
 from streamlit.delta_generator import DeltaGenerator
 from streamlit.delta_generator_singletons import context_dg_stack
 from streamlit.elements.exception import _GENERIC_UNCAUGHT_EXCEPTION_TEXT
@@ -307,7 +308,7 @@ class ScriptRunnerTest(unittest.TestCase):
 
         scriptrunner._requests.on_scriptrunner_ready = on_scriptrunner_ready_mock
 
-        run_script_mock = MagicMock()
+        run_script_mock = AsyncMock()
         scriptrunner._run_script = run_script_mock
 
         scriptrunner.start()
@@ -2669,18 +2670,18 @@ class TestScriptRunner(ScriptRunner):
 
         self.on_event.connect(record_event, weak=False)
 
-    def _run_script_thread(self) -> None:
+    async def _run_script_thread(self) -> None:
         try:
-            super()._run_script_thread()
+            await super()._run_script_thread()
         except BaseException as e:
             self.script_thread_exceptions.append(e)
         finally:
             if self._owns_test_event_loop and not self._test_event_loop.is_closed():
                 self._test_event_loop.close()
 
-    def _run_script(self, rerun_data: RerunData) -> None:
+    async def _run_script(self, rerun_data: RerunData) -> None:
         self.clear_forward_msgs()
-        super()._run_script(rerun_data)
+        await super()._run_script(rerun_data)
 
         # Set the _dg_stack here to the one belonging to the thread context
         self._dg_stack = context_dg_stack.get()
@@ -2784,9 +2785,10 @@ def test_scriptrunner_repr_uses_util_repr_format() -> None:
         # Call the base implementation directly: TestScriptRunner swallows the
         # exception into script_thread_exceptions, hiding the guard's RuntimeError.
         pytest.param(
-            lambda r: ScriptRunner._run_script_thread(r), id="run_script_thread"
+            lambda r: run_sync(ScriptRunner._run_script_thread(r)),
+            id="run_script_thread",
         ),
-        pytest.param(lambda r: r._run_script(RerunData()), id="run_script"),
+        pytest.param(lambda r: run_sync(r._run_script(RerunData())), id="run_script"),
     ],
 )
 def test_script_thread_methods_raise_when_called_off_thread(
@@ -2946,6 +2948,127 @@ def test_stop_request_interrupts_the_script_on_emscripten() -> None:
         return runner
 
     assert asyncio.run(run()).events == [ScriptRunnerEvent.SHUTDOWN]
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_top_level_await_lets_other_scripts_run_on_emscripten(tmp_path: Path) -> None:
+    """Scripts that await at top level take turns, each with its own session."""
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import asyncio\n"
+        "import streamlit as st\n"
+        "for i in range(2):\n"
+        "    st.text(f'{st.session_state.name} {i}')\n"
+        "    await asyncio.sleep(0)\n"
+    )
+    texts: list[str] = []
+    runners = []
+    for name in ("a", "b"):
+        runner = TestScriptRunner("", main_script_path_override=str(script))
+        runner._session_state["name"] = name
+
+        def record_text(
+            _sender: ScriptRunner, event: ScriptRunnerEvent, **kwargs: Any
+        ) -> None:
+            if event == ScriptRunnerEvent.ENQUEUE_FORWARD_MSG:
+                text = kwargs["forward_msg"].delta.new_element.text.body
+                if text:
+                    texts.append(text)
+
+        runner.on_event.connect(record_text, weak=False)
+        runners.append(runner)
+
+    asyncio.run(_run_on_emscripten(*runners))
+
+    assert texts == ["a 0", "b 0", "a 1", "b 1"]
+    for runner in runners:
+        assert runner.script_thread_exceptions == []
+        assert runner.events[-1] == ScriptRunnerEvent.SHUTDOWN
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_error_after_top_level_await_is_shown_on_emscripten(tmp_path: Path) -> None:
+    """An error that a script raises after awaiting is rendered in the app."""
+    script = tmp_path / "script.py"
+    script.write_text("import asyncio\nawait asyncio.sleep(0)\n1 / 0\n")
+    runner = TestScriptRunner("", main_script_path_override=str(script))
+
+    asyncio.run(_run_on_emscripten(runner))
+
+    assert [e.exception.type for e in runner.elements()] == ["ZeroDivisionError"]
+
+
+@pytest.mark.usefixtures("mock_runtime")
+def test_top_level_await_is_a_compile_error_with_a_script_thread(
+    tmp_path: Path,
+) -> None:
+    """Where scripts have their own thread, top-level await stays unsupported."""
+    script = tmp_path / "script.py"
+    script.write_text("import asyncio\nawait asyncio.sleep(0)\n")
+    runner = TestScriptRunner("", main_script_path_override=str(script))
+
+    runner.start()
+    runner.join()
+
+    assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_COMPILE_ERROR in runner.events
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_async_pages_run_as_the_active_page_on_emscripten(tmp_path: Path) -> None:
+    """Page files with a top-level await and async page functions are awaited, and
+    their code belongs to the page like the code of other pages."""
+    capture = (
+        "import asyncio\n"
+        "import streamlit as st\n"
+        "from streamlit.runtime.scriptrunner_utils.script_run_context import (\n"
+        "    ThreadState,\n"
+        ")\n"
+    )
+    record = "st.text(ThreadState.get().active_script_hash)\n"
+    (tmp_path / "page.py").write_text(capture + "await asyncio.sleep(0)\n" + record)
+    script = tmp_path / "script.py"
+    script.write_text(
+        capture
+        + "async def page_function():\n"
+        + "    await asyncio.sleep(0)\n"
+        + "    "
+        + record
+        + "page = st.Page(PAGE)\n"
+        + "await st.navigation([page]).run()\n"
+        + "st.text(page._script_hash)\n"
+        + record
+    )
+    source = script.read_text()
+
+    for page in ("page_function", "'page.py'"):
+        script.write_text(source.replace("PAGE", page))
+        runner = TestScriptRunner("", main_script_path_override=str(script))
+        asyncio.run(_run_on_emscripten(runner))
+
+        assert runner.script_thread_exceptions == []
+        page_hash, expected_hash, main_hash = runner.text_deltas()
+        assert page_hash == expected_hash
+        assert main_hash == runner._pages_manager.main_script_hash
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_pages_directory_awaits_async_pages_on_emscripten(tmp_path: Path) -> None:
+    """Apps with a pages/ directory run a main script that has a top-level await."""
+    (tmp_path / "pages").mkdir()
+    (tmp_path / "pages" / "other.py").write_text("")
+    script = tmp_path / "script.py"
+    script.write_text(
+        "import asyncio\n"
+        "import streamlit as st\n"
+        "await asyncio.sleep(0)\n"
+        "st.text('main')\n"
+    )
+    runner = TestScriptRunner("", main_script_path_override=str(script))
+
+    asyncio.run(_run_on_emscripten(runner))
+
+    assert runner.script_thread_exceptions == []
+    assert runner.text_deltas() == ["main"]
 
 
 def test_get_script_run_ctx_raises_without_a_context_on_the_script_thread() -> None:

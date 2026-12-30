@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import threading
 import unittest
@@ -37,6 +38,7 @@ from streamlit.runtime.scriptrunner_utils.script_run_context import (
     add_script_run_ctx,
     enqueue_message,
     get_run_yield_check,
+    get_script_run_ctx,
 )
 from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
 from streamlit.runtime.state import SafeSessionState, SessionState
@@ -616,3 +618,31 @@ def test_script_run_context_attr_name_reexported_from_leaf_module() -> None:
         SCRIPT_RUN_CONTEXT_ATTR_NAME
         is script_run_context_attr.SCRIPT_RUN_CONTEXT_ATTR_NAME
     )
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+def test_interleaved_tasks_keep_their_own_ctx_on_emscripten() -> None:
+    """Scripts of different sessions that await on one thread don't mix contexts,
+    and a task inherits the context of the script that creates it."""
+
+    async def child() -> ScriptRunContext | None:
+        await asyncio.sleep(0)
+        return get_script_run_ctx()
+
+    async def run_script(ctx: ScriptRunContext) -> list[ScriptRunContext | None]:
+        add_script_run_ctx(ctx=ctx)
+        task = asyncio.create_task(child())
+        await asyncio.sleep(0)
+        return [get_script_run_ctx(), await task]
+
+    ctx1 = _create_script_run_context(lambda _msg: None)
+    ctx2 = _create_script_run_context(lambda _msg: None)
+
+    async def run_scripts() -> None:
+        assert await asyncio.gather(run_script(ctx1), run_script(ctx2)) == [
+            [ctx1, ctx1],
+            [ctx2, ctx2],
+        ]
+        assert get_script_run_ctx(suppress_warning=True) is None
+
+    asyncio.run(run_scripts())

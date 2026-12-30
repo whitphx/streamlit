@@ -50,7 +50,7 @@ from streamlit.runtime.agent.errors import AgentRequestError
 from streamlit.runtime.scriptrunner_utils.run_descriptor import RunDescriptor
 from streamlit.runtime.scriptrunner_utils.script_run_context import ThreadState
 from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
-    SCRIPT_RUN_CONTEXT_ATTR_NAME,
+    attach_ctx,
 )
 from streamlit.runtime.session_manager import SessionClient
 from streamlit.runtime.state.query_params import (
@@ -1078,12 +1078,12 @@ def _script_ctx(ctx: ScriptRunContext) -> Generator[None, None, None]:
     ``asyncio.to_thread`` copied for this call, so it never outlives it.
     """
     thread = threading.current_thread()
-    setattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, ctx)
+    attach_ctx(thread, ctx)
     try:
         ThreadState.initialize(active_script_hash=ctx.pages_manager.main_script_hash)
         yield
     finally:
-        setattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, None)
+        attach_ctx(thread, None)
 
 
 def _build_in_worker(

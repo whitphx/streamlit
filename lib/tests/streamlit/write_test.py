@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import re
 import time
@@ -50,7 +51,7 @@ from tests.streamlit.data_test_cases import (
 from tests.streamlit.runtime.secrets_test import MOCK_TOML
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncGenerator, Callable, Generator
 
 
 class StreamlitWriteTest(unittest.TestCase):
@@ -1041,3 +1042,82 @@ class TestWritePydanticModels(DeltaGeneratorTestCase):
         body = json.loads(el.json.body)
 
         assert body == {"host": "localhost", "port": 8080, "debug": True}
+
+
+class _AsyncStream:
+    """An async stream that isn't a generator, like the one of the OpenAI client."""
+
+    def __init__(self, chunks: list[Any]) -> None:
+        self._chunks = iter(chunks)
+
+    def __aiter__(self) -> _AsyncStream:
+        return self
+
+    async def __anext__(self) -> Any:
+        try:
+            return next(self._chunks)
+        except StopIteration:
+            raise StopAsyncIteration from None
+
+
+def _sync_generator() -> Generator[Any, None, None]:
+    yield from ["Hello ", "World", 1, "!"]
+
+
+async def _async_generator() -> AsyncGenerator[Any, None]:
+    for chunk in _sync_generator():
+        yield chunk
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+class TestWriteStreamOnEmscripten:
+    """On Emscripten, st.write_stream returns an awaitable."""
+
+    @pytest.mark.parametrize(
+        "make_stream",
+        [
+            pytest.param(lambda: _sync_generator, id="generator_function"),
+            pytest.param(_sync_generator, id="generator"),
+            pytest.param(lambda: list(_sync_generator()), id="list"),
+            pytest.param(lambda: _async_generator, id="async_generator_function"),
+            pytest.param(_async_generator, id="async_generator"),
+            pytest.param(
+                lambda: _AsyncStream(list(_sync_generator())), id="async_iterable"
+            ),
+        ],
+    )
+    def test_awaiting_returns_the_full_response(
+        self, make_stream: Callable[[], Any]
+    ) -> None:
+        async def run() -> Any:
+            return await st.write_stream(make_stream())  # type: ignore[misc]
+
+        assert asyncio.run(run()) == ["Hello World", 1, "!"]
+
+    @pytest.mark.parametrize("stream", [_sync_generator, _async_generator])
+    def test_other_tasks_run_between_chunks(self, stream: Callable[[], Any]) -> None:
+        """The event loop gets to send each chunk before the next one is written."""
+        written: list[Any] = []
+        seen: list[int] = []
+
+        async def observe() -> None:
+            while len(written) < 2:
+                seen.append(len(written))
+                await asyncio.sleep(0)
+
+        async def run() -> None:
+            observer = asyncio.create_task(observe())
+            await st.write_stream(stream())  # type: ignore[misc]
+            await observer
+
+        with patch(
+            "streamlit.delta_generator.DeltaGenerator._markdown",
+            side_effect=lambda *args, **_: written.append(args),
+        ):
+            asyncio.run(run())
+
+        assert 1 in seen
+
+    def test_rejects_streams_that_cannot_be_iterated(self) -> None:
+        with pytest.raises(StreamlitAPIException, match="cannot be iterated"):
+            st.write_stream(123)  # type: ignore[arg-type]

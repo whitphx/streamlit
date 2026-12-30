@@ -40,7 +40,8 @@ from typing import (
     overload,
 )
 
-from streamlit import dataframe_util, util
+from streamlit import dataframe_util, env_util, util
+from streamlit.coroutine_util import run_sync
 from streamlit.elements.heading import HeadingProtoTag
 from streamlit.elements.lib.layout_utils import SIZE_TO_REM_MAPPING, SpaceSize
 from streamlit.elements.lib.theme_utils import ThemeConfig, theme_override_to_mapping
@@ -4513,14 +4514,29 @@ class ElementTree(Block):
         timeout
             The maximum number of seconds to run the script. None means
             use the AppTest's default.
+
+        Returns
+        -------
+        AppTest
+            The AppTest, or an awaitable of it on Emscripten.
         """
+        coroutine = self._run(timeout)
+        if env_util.IS_EMSCRIPTEN:
+            return cast("AppTest", coroutine)
+        return run_sync(coroutine)
+
+    async def _run(
+        self,
+        timeout: float | None,  # noqa: ASYNC109
+    ) -> AppTest:
+        """Run the script. This only suspends on Emscripten."""
         assert self._runner is not None
 
         submitted = _submitted_form_ids(self)
         form_clears = _form_clear_flags(self)
         fragment_id = _interaction_fragment_id(self, submitted)
         widget_states = self.get_widget_states()
-        result = self._runner._run(
+        result = await self._runner._run(
             widget_states, timeout=timeout, fragment_id=fragment_id
         )
         _record_submitted_form_clears(self._runner, submitted, form_clears)

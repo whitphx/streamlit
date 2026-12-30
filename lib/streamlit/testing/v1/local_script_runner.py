@@ -20,7 +20,7 @@ import types
 from typing import TYPE_CHECKING, Any
 from urllib import parse
 
-from streamlit import runtime
+from streamlit import env_util, runtime
 from streamlit.runtime.forward_msg_queue import ForwardMsgQueue
 from streamlit.runtime.fragment import MemoryFragmentStorage
 from streamlit.runtime.memory_uploaded_file_manager import MemoryUploadedFileManager
@@ -83,7 +83,11 @@ class LocalScriptRunner(ScriptRunner):
         self.session_state = session_state
         self.args = args if args is not None else ()
         self.kwargs = kwargs if kwargs is not None else {}
-        self._owned_event_loop = asyncio.new_event_loop()
+        # On Emscripten, the host owns the only event loop, which the test and
+        # the script share.
+        self._owned_event_loop = (
+            None if env_util.IS_EMSCRIPTEN else asyncio.new_event_loop()
+        )
 
         try:
             super().__init__(
@@ -110,10 +114,10 @@ class LocalScriptRunner(ScriptRunner):
                     else MemoryFragmentStorage()
                 ),
                 pages_manager=pages_manager,
-                event_loop=self._owned_event_loop,
+                event_loop=self._owned_event_loop or asyncio.get_running_loop(),
             )
         except Exception:
-            self._owned_event_loop.close()
+            self._close_owned_event_loop()
             raise
 
         # Accumulates all ScriptRunnerEvents emitted by us.
@@ -184,7 +188,13 @@ class LocalScriptRunner(ScriptRunner):
         file_mgr.add_file(self._session_id, file_rec)
 
     def join(self) -> None:
-        """Wait for the script thread to finish, if it is running."""
+        """Wait for the script thread to finish, if it is running.
+
+        On Emscripten, cancel the script task instead. This does nothing if it has
+        finished.
+        """
+        if self._script_task is not None:
+            self._script_task.cancel()
         if self._script_thread is not None:
             self._script_thread.join()
         self._close_owned_event_loop()
@@ -197,18 +207,18 @@ class LocalScriptRunner(ScriptRunner):
 
     def _close_owned_event_loop(self) -> None:
         """Close the test-owned loop after the script thread releases it."""
-        if not self._owned_event_loop.is_closed():
+        if self._owned_event_loop and not self._owned_event_loop.is_closed():
             self._owned_event_loop.close()
 
     def forward_msgs(self) -> list[ForwardMsg]:
         """Return all messages in our ForwardMsgQueue."""
         return self.forward_msg_queue._queue
 
-    def run(
+    async def run(
         self,
         widget_state: WidgetStates | None = None,
         query_params: dict[str, Any] | None = None,
-        timeout: float = 3,
+        timeout: float = 3,  # noqa: ASYNC109
         page_hash: str = "",
         context_info: ContextInfo | None = None,
     ) -> ElementTree:
@@ -231,9 +241,9 @@ class LocalScriptRunner(ScriptRunner):
         )
         self.request_rerun(rerun_data)
         try:
-            if not self._script_thread:
+            if not self._script_thread and not self._script_task:
                 self.start()
-            require_widgets_deltas(self, timeout)
+            await require_widgets_deltas(self, timeout)
         finally:
             # SHUTDOWN is emitted before the script thread returns. Joining
             # ensures AppTest never observes completion before loop cleanup.
@@ -292,14 +302,20 @@ class LocalScriptRunner(ScriptRunner):
         return module
 
 
-def require_widgets_deltas(runner: LocalScriptRunner, timeout: float = 3) -> None:
+async def require_widgets_deltas(
+    runner: LocalScriptRunner,
+    timeout: float = 3,  # noqa: ASYNC109
+) -> None:
     """Wait for the given ScriptRunner to emit a completion event. If the timeout
     is reached, the runner will be shutdown and an error will be thrown.
     """
 
     t0 = time.time()
     while time.time() - t0 < timeout:
-        time.sleep(0.001)
+        if env_util.IS_EMSCRIPTEN:
+            await asyncio.sleep(0.001)
+        else:
+            time.sleep(0.001)  # noqa: ASYNC251
         if runner.script_stopped():
             return
 

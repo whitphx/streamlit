@@ -1795,3 +1795,61 @@ def test_local_script_runner_rejects_unexpected_event_sender(tmp_path: Path) -> 
         assert runner.events == []
     finally:
         runner._close_owned_event_loop()
+
+
+@pytest.mark.usefixtures("emscripten_without_threads")
+class TestAppTestOnEmscripten:
+    """On Emscripten, ``run()`` is awaited and shares its loop with the script."""
+
+    def test_awaiting_run_returns_the_updated_app(self) -> None:
+        """Runs of the app and of its elements can be awaited and chained."""
+
+        def script() -> None:
+            import streamlit as st
+
+            st.button("Add", on_click=lambda: st.session_state.update(added=True))
+            st.text(st.session_state.get("added", False))
+
+        async def run() -> None:
+            at = await AppTest.from_function(script).run()  # type: ignore[misc]
+            assert at.text[0].value == "False"
+            same_at = await at.button[0].click().run()  # type: ignore[misc]
+            assert same_at is at
+            assert at.text[0].value == "True"
+
+        asyncio.run(run())
+
+    def test_async_function_script(self) -> None:
+        """A script function can await."""
+
+        async def script() -> None:
+            import asyncio
+
+            import streamlit as st
+
+            await asyncio.sleep(0)
+            st.text("done")
+
+        async def run() -> None:
+            at = await AppTest.from_function(script).run()  # type: ignore[misc]
+            assert not at.exception
+            assert at.text[0].value == "done"
+
+        asyncio.run(run())
+
+    def test_timeout_cancels_the_script(self) -> None:
+        """A script that awaits for too long doesn't outlive the run."""
+
+        async def run() -> None:
+            at = AppTest.from_string(
+                "import asyncio\nawait asyncio.Event().wait()\n", default_timeout=0.05
+            )
+            with pytest.raises(RuntimeError, match="timed out"):
+                await at.run()  # type: ignore[misc]
+            await asyncio.sleep(0)
+            assert asyncio.all_tasks() == {asyncio.current_task()}
+
+        try:
+            asyncio.run(run())
+        finally:
+            Runtime._instance = None

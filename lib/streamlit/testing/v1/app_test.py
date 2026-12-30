@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Final
 from unittest.mock import MagicMock
 from urllib import parse
 
+from streamlit import env_util
 from streamlit.components.v2.component_manager import BidiComponentManager
 from streamlit.proto.ClientState_pb2 import ContextInfo
 from streamlit.runtime import Runtime
@@ -562,9 +563,12 @@ class AppTest:
         """
         source_lines, _ = inspect.getsourcelines(script)
         source = textwrap.dedent("".join(source_lines))
+        # On Emscripten, scripts can await, so the function can be async.
+        is_async = env_util.IS_EMSCRIPTEN and inspect.iscoroutinefunction(script)
         module = (
             source
-            + f"\n{script.__name__ if hasattr(script, '__name__') else 'script'}(*__args, **__kwargs)"
+            + ("\nawait " if is_async else "\n")
+            + f"{script.__name__ if hasattr(script, '__name__') else 'script'}(*__args, **__kwargs)"
         )
         return cls._from_string(
             module, default_timeout=default_timeout, args=args, kwargs=kwargs
@@ -629,10 +633,10 @@ class AppTest:
 
         return AppTest(path, default_timeout=default_timeout)
 
-    def _run(
+    async def _run(
         self,
         widget_state: WidgetStates | None = None,
-        timeout: float | None = None,
+        timeout: float | None = None,  # noqa: ASYNC109
         fragment_id: str = "",
     ) -> AppTest:
         """Run the script, and parse the output messages for querying
@@ -723,7 +727,7 @@ class AppTest:
             # "" would substitute the main-script hash, which does not match
             # the url-path hash a multipage app finished on.
             requested_page_hash = self._page_hash or self._finished_page_script_hash
-            self._tree = script_runner.run(
+            self._tree = await script_runner.run(
                 widget_state,
                 self.query_params,
                 timeout,
@@ -840,7 +844,8 @@ class AppTest:
         Returns
         -------
         AppTest
-            self
+            self. On Emscripten, where the script runs on the event loop of the
+            test, this is an awaitable of self.
 
         """
         return self._tree.run(timeout=timeout)

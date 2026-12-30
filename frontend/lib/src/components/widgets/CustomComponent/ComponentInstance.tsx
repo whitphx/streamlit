@@ -178,6 +178,51 @@ function compareDataframeArgs(
 }
 
 /**
+ * Return the attributes that set the content of the component's iframe: `src`,
+ * or `srcDoc` if the host loads the component itself. Both are undefined while
+ * the host loads it.
+ */
+function useIframeContent(
+  sourceUrl: string,
+  componentName: string,
+  registry: ComponentRegistry,
+  url: string | undefined
+): { src?: string; srcDoc?: string } {
+  const [content, setContent] = useState<{ src?: string; srcDoc?: string }>({})
+  // A component with its own URL, such as a dev server, is served from there.
+  const isLoadedByHost =
+    isNullOrEmptyString(url) && registry.canLoadComponentHTML
+
+  useEffect(() => {
+    if (!isLoadedByHost) {
+      return undefined
+    }
+
+    let isActive = true
+    const load = async (): Promise<void> => {
+      let loaded: { src?: string; srcDoc?: string }
+      try {
+        loaded = { srcDoc: await registry.loadComponentHTML(componentName) }
+      } catch (error) {
+        LOG.error(`Failed to load component ${componentName}`, error)
+        loaded = { src: sourceUrl }
+      }
+      if (isActive) {
+        setContent(loaded)
+      }
+    }
+    void load()
+
+    return () => {
+      isActive = false
+      setContent({})
+    }
+  }, [isLoadedByHost, registry, componentName, sourceUrl])
+
+  return isLoadedByHost ? content : { src: sourceUrl }
+}
+
+/**
  * Render the component element. If an error occurs when parsing the arguments,
  * an error element is rendered instead. If the component assets take too long to load as specified
  * by {@link COMPONENT_READY_WARNING_TIME_MS}, a warning element is rendered instead.
@@ -206,6 +251,13 @@ function ComponentInstance(props: Props): ReactElement {
   const componentSourceUrl = useMemo(
     () => getSrc(componentName, registry, url),
     [componentName, registry, url]
+  )
+
+  const iframeContent = useIframeContent(
+    componentSourceUrl,
+    componentName,
+    registry,
+    url
   )
 
   // Use a ref for the args so that we can use them inside the useEffect calls without the linter complaining
@@ -265,11 +317,14 @@ function ComponentInstance(props: Props): ReactElement {
   }, COMPONENT_READY_WARNING_TIME_MS)
 
   useEffect(() => {
+    if (iframeContent.src === undefined) {
+      return
+    }
     // Iframe onerror event unreliable - check custom component
     // src on mount to catch iframe load errors
     // eslint-disable-next-line @typescript-eslint/no-floating-promises
-    registry.checkSourceUrlResponse(componentSourceUrl, componentName)
-  }, [componentSourceUrl, componentName, registry])
+    registry.checkSourceUrlResponse(iframeContent.src, componentName)
+  }, [iframeContent.src, componentName, registry])
 
   useEffect(() => {
     if (isReadyTimeout === true && !isReadyRef.current) {
@@ -456,7 +511,7 @@ function ComponentInstance(props: Props): ReactElement {
         data-testid="stCustomComponentV1"
         allow={DEFAULT_IFRAME_FEATURE_POLICY}
         ref={iframeRef}
-        src={componentSourceUrl}
+        {...iframeContent}
         width={width}
         // for undefined height we set the height to 0 to avoid inconsistent behavior
         height={frameHeight ?? 0}

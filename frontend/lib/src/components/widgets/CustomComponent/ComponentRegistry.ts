@@ -98,6 +98,19 @@ export class ComponentRegistry {
     return this.endpoints.buildComponentURL(componentName, path)
   }
 
+  /** Whether the host loads components itself, using `loadComponentHTML`. */
+  public get canLoadComponentHTML(): boolean {
+    return this.endpoints.loadComponentHTML !== undefined
+  }
+
+  /** Load the page of the given component from the host. */
+  public loadComponentHTML = (componentName: string): Promise<string> => {
+    if (!this.endpoints.loadComponentHTML) {
+      return Promise.reject(new Error("The host doesn't load components."))
+    }
+    return this.endpoints.loadComponentHTML(componentName)
+  }
+
   /** Return a URL for fetching a resource for the given bidirectional component. */
   public getBidiComponentURL = (
     componentName: string,

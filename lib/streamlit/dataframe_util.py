@@ -574,6 +574,85 @@ def has_range_index(df: DataFrame) -> bool:
     return isinstance(df.index, RangeIndex)
 
 
+def _is_polars_panic(exc: BaseException) -> bool:
+    """Whether the exception is a Rust panic surfaced by Polars via PyO3.
+
+    PyO3's ``PanicException`` derives from ``BaseException``, so it is not caught
+    by ``except Exception`` blocks.
+    """
+    exc_type = type(exc)
+    return (
+        exc_type.__name__ == "PanicException" and exc_type.__module__ == "pyo3_runtime"
+    )
+
+
+def _polars_to_arrow_table(data: Any) -> pa.Table:
+    """Convert a Polars DataFrame to a PyArrow Table.
+
+    The Polars build for Pyodide (wasm32) panics with "capacity overflow" in
+    ``to_arrow()`` and ``to_pandas()`` on DataFrames whose string columns were
+    produced by a filter, sort, or gather. Exporting via the Arrow PyCapsule
+    interface doesn't hit that code path, so it is the fallback.
+    See https://github.com/xlwings/polars-pyodide/issues/3.
+    """
+    import pyarrow as pa
+
+    try:
+        return data.to_arrow()
+    except BaseException as ex:
+        if not _is_polars_panic(ex):
+            raise
+        _LOGGER.debug(
+            "Polars to_arrow() panicked, falling back to the Arrow PyCapsule interface",
+            exc_info=True,
+        )
+        return pa.table(data)
+
+
+def _polars_to_pandas(data: Any) -> DataFrame:
+    """Convert a Polars DataFrame to a Pandas DataFrame.
+
+    See ``_polars_to_arrow_table`` for why the fallback is needed.
+    """
+    try:
+        return cast("DataFrame", data.to_pandas())
+    except BaseException as ex:
+        if not _is_polars_panic(ex):
+            raise
+        _LOGGER.debug(
+            "Polars to_pandas() panicked, falling back to the Arrow PyCapsule "
+            "interface",
+            exc_info=True,
+        )
+        table = _signed_dictionary_indices(_polars_to_arrow_table(data))
+        return cast("DataFrame", table.to_pandas())
+
+
+def _signed_dictionary_indices(table: pa.Table) -> pa.Table:
+    """Cast top-level dictionary columns with unsigned indices to int64 indices.
+
+    Polars exports Categorical and Enum columns as dictionaries with
+    unsigned indices, which PyArrow < 23 cannot convert to Pandas
+    ("Converting unsigned dictionary indices to pandas not yet supported").
+    Polars' own ``to_pandas()`` handles this, but the panic fallback above goes
+    through PyArrow's ``to_pandas()`` instead.
+    """
+    import pyarrow as pa
+
+    for i, field in enumerate(table.schema):
+        field_type = field.type
+        if pa.types.is_dictionary(field_type) and pa.types.is_unsigned_integer(
+            field_type.index_type
+        ):
+            signed_type = pa.dictionary(
+                pa.int64(), field_type.value_type, field_type.ordered
+            )
+            table = table.set_column(
+                i, field.with_type(signed_type), table.column(i).cast(signed_type)
+            )
+    return table
+
+
 def convert_anything_to_pandas_df(
     data: Any,
     max_unevaluated_rows: int = _MAX_UNEVALUATED_DF_ROWS,
@@ -629,23 +708,28 @@ def convert_anything_to_pandas_df(
 
     if is_polars_dataframe(data):
         data = data.clone() if ensure_copy else data
-        return cast("pd.DataFrame", data.to_pandas())
+        return _polars_to_pandas(data)
 
     if is_polars_series(data):
         # Copy the pandas result instead of cloning the Series as the DataFrame
         # branch above does: to_pandas() can return a read-only zero-copy view of
         # the Arrow buffer, and a clone shares that buffer.
-        data_df = cast("pd.DataFrame", data.to_pandas().to_frame())
+        try:
+            data_df = cast("DataFrame", data.to_pandas().to_frame())
+        except BaseException as ex:
+            if not _is_polars_panic(ex):
+                raise
+            data_df = _polars_to_pandas(data.to_frame())
         return data_df.copy() if ensure_copy else data_df
 
     if is_polars_lazyframe(data):
-        data = data.limit(max_unevaluated_rows).collect().to_pandas()
-        if data.shape[0] == max_unevaluated_rows:
+        data_df = _polars_to_pandas(data.limit(max_unevaluated_rows).collect())
+        if data_df.shape[0] == max_unevaluated_rows:
             _show_data_information(
                 f"⚠️ Showing only {string_util.simplify_number(max_unevaluated_rows)} "
                 "rows. Call `collect()` on the dataframe to show more."
             )
-        return cast("pd.DataFrame", data)
+        return data_df
 
     if is_xarray_dataset(data):
         if ensure_copy:
@@ -1116,7 +1200,7 @@ def _convert_polars_to_arrow_bytes(data: Any) -> bytes:
 
     This bypasses Pandas conversion for ~100-400x faster performance.
     """
-    table = data.to_arrow()
+    table = _polars_to_arrow_table(data)
     return convert_arrow_table_to_arrow_bytes(table)
 
 

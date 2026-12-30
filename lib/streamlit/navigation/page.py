@@ -18,7 +18,7 @@ import inspect
 import re
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 
 from streamlit import env_util
 from streamlit.errors import (
@@ -98,11 +98,18 @@ def _normalize_page_help(help: str | None) -> str:
 
 
 if TYPE_CHECKING:
+    import sys
     from collections.abc import Awaitable, Callable, Coroutine
 
     from streamlit.runtime.scriptrunner_utils.script_run_context import (
         ScriptRunContext,
     )
+
+    # Type checkers evaluate sys.platform, but not env_util.IS_EMSCRIPTEN.
+    if sys.platform == "emscripten":
+        _PageRunResult: TypeAlias = Awaitable[None] | None
+    else:
+        _PageRunResult: TypeAlias = None
 
 
 class Page:
@@ -548,7 +555,7 @@ class Page:
         _raise_if_page_created_outside_run(self, raise_only_in_script_run=True)
         return self._external_url
 
-    def run(self) -> Awaitable[None] | None:
+    def run(self) -> _PageRunResult:
         """Execute the page.
 
         When a page is returned by ``st.navigation``, use the ``.run()`` method
@@ -605,7 +612,7 @@ class Page:
                 result = None
 
         if env_util.IS_EMSCRIPTEN and inspect.iscoroutine(result):
-            return self._run_async(result, ctx)
+            return cast("_PageRunResult", self._run_async(result, ctx))
         return None
 
     async def _run_async(

@@ -213,7 +213,8 @@ def _mpa_v1(main_script_path: str) -> Awaitable[None] | None:
         expanded=False,
     )
 
-    return page.run()
+    # Outside of Emscripten, run() is typed as returning None.
+    return page.run()  # type: ignore[func-returns-value]
 
 
 class ScriptRunner:

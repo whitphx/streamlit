@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Literal, assert_type
 
 # Perform some "type checking testing"; mypy should flag any assignments that are incorrect.
 if TYPE_CHECKING:
+    import sys
+    from collections.abc import Awaitable, Callable
     from pathlib import Path
 
     import streamlit as st
@@ -102,3 +104,9 @@ if TYPE_CHECKING:
     # help is keyword-only and must be a string
     Page("page.py", None, None, None, False, "visible", "Help")  # type: ignore[call-arg]  # ty: ignore[too-many-positional-arguments]
     Page("page.py", help=1)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+
+    # Page.run() can only return an awaitable on Emscripten
+    if sys.platform == "emscripten":
+        assert_type(help_page.run(), Awaitable[None] | None)
+    else:
+        run_page: Callable[[], None] = help_page.run

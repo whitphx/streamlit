@@ -22,6 +22,7 @@ import {
   createFormsData,
   LibConfigContext,
   lightTheme,
+  MediaResolverContext,
   ScriptRunState,
 } from "@streamlit/lib"
 import { Config, PageConfig } from "@streamlit/protobuf"
@@ -30,14 +31,20 @@ import StreamlitContextProvider from "./StreamlitContextProvider"
 
 const ContextConsumer = (): React.ReactElement => {
   const { disableDataExport } = useContext(LibConfigContext)
+  const resolveMediaURL = useContext(MediaResolverContext)
 
   return (
-    <span data-testid="disable-data-export">{String(disableDataExport)}</span>
+    <>
+      <span data-testid="disable-data-export">
+        {String(disableDataExport)}
+      </span>
+      <span data-testid="has-media-resolver">{String(!!resolveMediaURL)}</span>
+    </>
   )
 }
 
 describe("StreamlitContextProvider", () => {
-  it("forwards disableDataExport to LibConfigContext", () => {
+  it("forwards disableDataExport and resolveMediaURL", () => {
     render(
       <StreamlitContextProvider
         isFullScreen={false}
@@ -68,11 +75,13 @@ describe("StreamlitContextProvider", () => {
         scriptRunFinishedSequence={0}
         scriptRunFinishedFragmentIds={[]}
         formsData={createFormsData()}
+        resolveMediaURL={vi.fn()}
       >
         <ContextConsumer />
       </StreamlitContextProvider>
     )
 
     expect(screen.getByTestId("disable-data-export")).toHaveTextContent("true")
+    expect(screen.getByTestId("has-media-resolver")).toHaveTextContent("true")
   })
 })

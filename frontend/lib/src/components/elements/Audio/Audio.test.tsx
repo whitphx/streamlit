@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 import { Audio as AudioProto } from "@streamlit/protobuf"
 
+import { MediaResolverContext } from "~lib/components/core/MediaResolverContext"
 import { mockEndpoints } from "~lib/mocks/mocks"
 import { render, renderWithContexts } from "~lib/test_util"
 import type { WidgetStateManager as ElementStateManager } from "~lib/WidgetStateManager"
@@ -79,6 +80,21 @@ describe("Audio Element", () => {
     const audioElement = screen.getByTestId("stAudio")
     expect(buildMediaURL).toHaveBeenCalledWith("/media/mockAudioFile.wav")
     expect(audioElement).toHaveAttribute("src", "https://mock.media.url")
+  })
+
+  it("uses the URL from the media resolver if there is one", async () => {
+    render(
+      <MediaResolverContext.Provider
+        value={vi.fn().mockResolvedValue({ url: "blob:audio" })}
+      >
+        <Audio {...getProps()} />
+      </MediaResolverContext.Provider>
+    )
+    const audioElement = screen.getByTestId("stAudio")
+    expect(audioElement).not.toHaveAttribute("src")
+    await waitFor(() =>
+      expect(audioElement).toHaveAttribute("src", "blob:audio")
+    )
   })
 
   beforeEach(() => {

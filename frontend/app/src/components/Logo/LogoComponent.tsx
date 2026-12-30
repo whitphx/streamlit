@@ -32,6 +32,7 @@ import {
   type IconSize,
   LibConfigContext,
   NavigationContext,
+  useMediaURL,
 } from "@streamlit/lib"
 import { Logo } from "@streamlit/protobuf"
 
@@ -118,6 +119,26 @@ const LogoComponent = ({
     }
   }, [homePage, onPageChange, isOnHomePage])
 
+  // Use icon image when collapsed in sidebar mode, otherwise use the main image
+  const showsIconImage = collapsed && Boolean(appLogo?.iconImage)
+  const displayImage =
+    (showsIconImage ? appLogo?.iconImage : appLogo?.image) ?? ""
+  const displayImageType = showsIconImage
+    ? appLogo?.iconImageType
+    : appLogo?.imageType
+  const isIconOrEmoji =
+    displayImageType === Logo.ImageType.ICON ||
+    displayImageType === Logo.ImageType.EMOJI
+
+  const directSource =
+    displayImage && !isIconOrEmoji
+      ? endpoints.buildMediaURL(displayImage)
+      : undefined
+  const source = useMediaURL(
+    isIconOrEmoji ? undefined : displayImage,
+    directSource
+  )
+
   if (!appLogo) {
     return null
   }
@@ -133,23 +154,10 @@ const LogoComponent = ({
     )
   }
 
-  // Use icon image when collapsed in sidebar mode, otherwise use the main image
-  const displayImage =
-    collapsed && appLogo.iconImage ? appLogo.iconImage : appLogo.image
-  const displayImageType =
-    collapsed && appLogo.iconImage ? appLogo.iconImageType : appLogo.imageType
-
-  const source = endpoints.buildMediaURL(displayImage)
-
   const crossOrigin = getCrossOriginAttribute(
     resourceCrossOriginMode,
     displayImage
   )
-
-  // Render icon or emoji using DynamicIcon
-  const isIconOrEmoji =
-    displayImageType === Logo.ImageType.ICON ||
-    displayImageType === Logo.ImageType.EMOJI
 
   const { size, sizePx } = resolveLogoDisplaySize(appLogo, collapsed)
   const iconSize = sizePx ? "inherit" : (LOGO_SIZE_TO_ICON_SIZE[size] ?? "xl")
@@ -162,6 +170,7 @@ const LogoComponent = ({
   const nameUnlinkedIconLogo =
     isIconOrEmoji && !hasExternalLink && !isHomeNavButton
 
+  // Render icon or emoji using DynamicIcon
   const logo = isIconOrEmoji ? (
     <StyledIconLogo
       size={size}
@@ -182,7 +191,7 @@ const LogoComponent = ({
       className="stLogo"
       data-testid={dataTestId}
       // Save to logo's src to send on load error
-      onError={_ => handleLogoError(source)}
+      onError={_ => handleLogoError(source ?? displayImage)}
       crossOrigin={crossOrigin}
     />
   )

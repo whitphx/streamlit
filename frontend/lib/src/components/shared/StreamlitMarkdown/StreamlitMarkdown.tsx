@@ -68,6 +68,7 @@ import {
   MARKDOWN_ELLIPSIS_CLASS,
   useLabelTitleTooltip,
 } from "~lib/hooks/useLabelTitleTooltip"
+import { useMediaURL } from "~lib/hooks/useMediaURL"
 import {
   getMarkdownTextColors,
   getThemeBackgroundColors,
@@ -765,10 +766,12 @@ export const CustomMediaTag: FC<
     ReactMarkdownProps & { node: Element }
 > = ({ node, ...props }) => {
   const crossOrigin = useCrossOriginAttribute(props.src)
+  const src = useMediaURL(props.src, props.src)
   const Tag = node.tagName
 
   const attributes = {
     ...props,
+    src,
     crossOrigin,
   }
   return <Tag {...attributes} />

@@ -40,6 +40,7 @@ export { default as IsDialogContext } from "./components/core/IsDialogContext"
 export { default as IsSidebarContext } from "./components/core/IsSidebarContext"
 export { LibConfigContext } from "./components/core/LibConfigContext"
 export type { LibConfigContextProps } from "./components/core/LibConfigContext"
+export { MediaResolverContext } from "./components/core/MediaResolverContext"
 export { NavigationContext } from "./components/core/NavigationContext"
 export type { NavigationContextProps } from "./components/core/NavigationContext"
 export { PortalProvider } from "./components/core/Portal/PortalProvider"
@@ -130,6 +131,7 @@ export {
   ensureHotkeysFilterConfigured,
   isKeyboardEventFromEditableTarget,
 } from "./hooks/useRegisterShortcut"
+export { useMediaURL } from "./hooks/useMediaURL"
 export { useRequiredContext } from "./hooks/useRequiredContext"
 export {
   measureScrollbarGutterSize,

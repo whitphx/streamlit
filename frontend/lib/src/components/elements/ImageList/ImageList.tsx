@@ -39,6 +39,7 @@ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/Streamli
 import { StyledToolbarElementContainer } from "~lib/components/shared/Toolbar/styled-components"
 import Toolbar from "~lib/components/shared/Toolbar/Toolbar"
 import { useCrossOriginAttribute } from "~lib/hooks/useCrossOriginAttribute"
+import { useMediaURL } from "~lib/hooks/useMediaURL"
 import { useRequiredContext } from "~lib/hooks/useRequiredContext"
 import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 import { plainTextWithBlockGaps } from "~lib/util/plainText"
@@ -110,6 +111,7 @@ const Image = ({
   onCaptionPlainTextChange?: (text: string | undefined) => void
 }): ReactElement => {
   const crossOrigin = useCrossOriginAttribute(image.url)
+  const src = useMediaURL(image.url, buildMediaURL(image.url))
   const captionDomId = useId()
   const captionRef = useRef<HTMLDivElement>(null)
   // Name the link from the caption only when the caption actually renders
@@ -165,7 +167,7 @@ const Image = ({
   const imageElement = (
     <img
       style={imgStyle}
-      src={buildMediaURL(image.url)}
+      src={src}
       alt={imgAlt}
       onError={handleImageError}
       crossOrigin={crossOrigin}

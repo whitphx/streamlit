@@ -23,6 +23,7 @@ import {
   useRef,
 } from "react"
 
+import type { StreamlitEndpoints } from "@streamlit/connection"
 import {
   type BackendOperationClient,
   BackendOperationContext,
@@ -32,6 +33,7 @@ import {
   type FormsData,
   LibConfigContext,
   type LibConfigContextProps,
+  MediaResolverContext,
   NavigationContext,
   type NavigationContextProps,
   ScriptRunContext,
@@ -111,6 +113,11 @@ type BackendOperationContextValues = {
   backendOperationClient?: BackendOperationClient
 }
 
+type MediaResolverContextValues = {
+  /** Set by hosts that load media without a Streamlit server. */
+  resolveMediaURL?: StreamlitEndpoints["resolveMediaURL"]
+}
+
 type SkillsInstallContextValues = {
   /** Whether the in-error "install skills" callout is allowed to show. */
   skillsInstallEnabled?: boolean
@@ -129,6 +136,7 @@ type StreamlitContextProviderProps = PropsWithChildren<
     ScriptRunContextValues &
     FormsContextValues &
     BackendOperationContextValues &
+    MediaResolverContextValues &
     SkillsInstallContextValues
 >
 
@@ -177,6 +185,8 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
   formsData,
   // BackendOperationContext
   backendOperationClient,
+  // MediaResolverContext
+  resolveMediaURL,
   // SkillsInstallContext
   skillsInstallEnabled,
   onInstallSkills,
@@ -363,7 +373,9 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
                     <SkillsInstallContext.Provider
                       value={skillsInstallContextProps}
                     >
-                      {children}
+                      <MediaResolverContext.Provider value={resolveMediaURL}>
+                        {children}
+                      </MediaResolverContext.Provider>
                     </SkillsInstallContext.Provider>
                   </FormsContext.Provider>
                 </ScriptRunContext.Provider>

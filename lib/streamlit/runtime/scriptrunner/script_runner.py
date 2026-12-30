@@ -165,6 +165,9 @@ stuck in a loop with no st.* interrupt points. Consequences:
   exit.
 - Cooperative stop is unchanged: it only takes effect once the script reaches
   an st.* call.
+Emscripten builds of CPython, such as Pyodide, can't start threads. There, the
+ScriptRunner executes in an asyncio task on the event loop of the Runtime, and
+what is said about the script thread applies to that task.
 """
 
 
@@ -330,8 +333,10 @@ class ScriptRunner:
         # then, SHUTDOWN has no client state to report.
         self._has_reset_context = False
 
-        # This is initialized in the start() method
+        # One of these is initialized in the start() method: the task on
+        # Emscripten, the thread elsewhere.
         self._script_thread: threading.Thread | None = None
+        self._script_task: asyncio.Task[None] | None = None
 
         # Persistent, non-running asyncio event loop for the script thread.
         # Many libraries call asyncio.get_event_loop() at import or
@@ -392,11 +397,19 @@ class ScriptRunner:
     def start(self) -> None:
         """Start a new thread to process the ScriptEventQueue.
 
+        On Emscripten, start a task on the running event loop instead.
+
         This must be called only once.
 
         """
-        if self._script_thread is not None:
+        if self._script_thread is not None or self._script_task is not None:
             raise RuntimeError("ScriptRunner was already started")
+
+        if env_util.IS_EMSCRIPTEN:
+            self._script_task = asyncio.get_running_loop().create_task(
+                self._run_script_task(), name="ScriptRunner.scriptTask"
+            )
+            return
 
         self._script_thread = threading.Thread(
             target=self._run_script_thread,
@@ -436,6 +449,10 @@ class ScriptRunner:
                 "Something has gone very wrong!"
             )
         return ctx
+
+    async def _run_script_task(self) -> None:
+        """The entry point for the script task on Emscripten."""
+        self._run_script_thread()
 
     def _run_script_thread(self) -> None:
         """The entry point for the script thread.
@@ -540,6 +557,11 @@ class ScriptRunner:
 
     def _is_in_script_thread(self) -> bool:
         """True if the calling function is running in the script thread."""
+        if env_util.IS_EMSCRIPTEN:
+            try:
+                return self._script_task is asyncio.current_task()
+            except RuntimeError:  # No event loop is running.
+                return False
         return self._script_thread == threading.current_thread()
 
     def _install_event_loop(self) -> None:

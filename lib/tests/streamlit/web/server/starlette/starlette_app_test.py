@@ -2962,6 +2962,45 @@ class TestAppAsgi:
             "server.enableXsrfProtection": False,
         }
     )
+    @patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+    def test_apps_in_one_process_use_their_own_runtime_on_emscripten(
+        self, simple_script: Path
+    ) -> None:
+        """Requests and the lifespan of each app find the Runtime of that app."""
+        from streamlit.runtime import Runtime
+
+        def create_app() -> tuple[App, list[Runtime]]:
+            seen: list[Runtime] = []
+
+            async def endpoint(request: Request) -> JSONResponse:
+                seen.append(Runtime.instance())
+                return JSONResponse({})
+
+            @asynccontextmanager
+            async def lifespan(app: App) -> AsyncGenerator[None, None]:
+                seen.append(Runtime.instance())
+                yield
+
+            routes = [Route("/runtime", endpoint)]
+            return App(simple_script, routes=routes, lifespan=lifespan), seen
+
+        app1, seen1 = create_app()
+        app2, seen2 = create_app()
+        with TestClient(app1) as client1, TestClient(app2) as client2:
+            client1.get("/runtime")
+            client2.get("/runtime")
+
+        assert app1._runtime is not app2._runtime
+        assert seen1 == [app1._runtime] * 2
+        assert seen2 == [app2._runtime] * 2
+
+    @patch_config_options(
+        {
+            "server.baseUrlPath": "",
+            "global.developmentMode": False,
+            "server.enableXsrfProtection": False,
+        }
+    )
     def test_app_serves_custom_routes(self, simple_script: Path) -> None:
         """Test that App serves user-provided custom routes."""
 

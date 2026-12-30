@@ -28,6 +28,7 @@ import pandas as pd
 import pytest
 
 from streamlit.components.v1 import component_arrow
+from streamlit.coroutine_util import run_sync
 from streamlit.dataframe_util import is_pyarrow_version_less_than
 from streamlit.proto.Components_pb2 import ArrowTable as ArrowTableProto
 from streamlit.proto.WidgetStates_pb2 import WidgetState, WidgetStates
@@ -86,7 +87,7 @@ def test_a_forged_field_does_not_fire_a_button(refusal_logs: list[str]) -> None:
     """A button sent text instead of a click returns False and runs no on_click."""
     at = AppTest.from_function(_button_app).run()
 
-    at._run(widget_state=forged(at.button[0].id, string_value="x"))
+    run_sync(at._run(widget_state=forged(at.button[0].id, string_value="x")))
 
     assert at.markdown[0].value == "clicked=False"
     assert "calls" not in at.session_state
@@ -109,7 +110,7 @@ def test_a_refused_value_keeps_the_previous_value_and_resyncs() -> None:
     at.slider[0].set_value(30).run()
     assert at.session_state.changes == 1
 
-    at._run(widget_state=forged(at.slider[0].id, string_value="x"))
+    run_sync(at._run(widget_state=forged(at.slider[0].id, string_value="x")))
 
     assert at.slider[0].value == 30
     assert at.slider[0].proto.set_value is True
@@ -125,7 +126,7 @@ def test_a_refused_value_resyncs_a_widget_at_its_default() -> None:
     """The browser is told the server's value even when it is the default."""
     at = AppTest.from_function(_slider_app).run()
 
-    at._run(widget_state=forged(at.slider[0].id, string_value="x"))
+    run_sync(at._run(widget_state=forged(at.slider[0].id, string_value="x")))
 
     assert at.slider[0].value == 10
     assert at.slider[0].proto.set_value is True
@@ -142,7 +143,9 @@ def test_an_int_value_for_a_number_input_is_refused(refusal_logs: list[str]) -> 
     """An integer input reads only double_value, which its frontend sends."""
     at = AppTest.from_function(_number_app).run()
 
-    at._run(widget_state=forged(at.number_input(key="amount").id, int_value=7))
+    run_sync(
+        at._run(widget_state=forged(at.number_input(key="amount").id, int_value=7))
+    )
 
     assert not at.exception
     assert at.number_input(key="amount").value == 50
@@ -205,7 +208,7 @@ def test_a_new_session_keeps_the_browser_values_it_is_sent() -> None:
     restored[button_id] = WidgetState(id=button_id, trigger_value=True)
 
     fresh = AppTest.from_function(_restored_app)
-    fresh._run(widget_state=forged_many(*restored.values()))
+    run_sync(fresh._run(widget_state=forged_many(*restored.values())))
 
     assert fresh.text_input[0].value == "Ann"
     assert fresh.selectbox[0].value == "b"
@@ -233,7 +236,7 @@ def test_a_new_session_accepts_a_disabled_value_the_app_set(
 
     fresh = AppTest.from_function(_preset_locked_app)
     with patch_config_options({"global.e2eTest": True}):
-        fresh._run(widget_state=restored)
+        run_sync(fresh._run(widget_state=restored))
 
     assert fresh.radio[0].value == "US"
     assert not refusal_logs
@@ -324,7 +327,7 @@ def test_first_trigger_in_new_session_follows_registered_constraints(
     }[trigger]
 
     fresh = AppTest.from_function(_first_trigger_app)
-    fresh._run(widget_state=forged_many(*states))
+    run_sync(fresh._run(widget_state=forged_many(*states)))
 
     assert fresh.markdown[0].value == expected
     assert "callbacks" not in fresh.session_state
@@ -384,10 +387,12 @@ def test_a_widget_disabled_when_shown_is_refused_after_it_is_enabled() -> None:
     """The check uses the latest registration, even if this run enables the widget."""
     at = AppTest.from_function(_unlockable_app).run()
 
-    at._run(
-        widget_state=forged_many(
-            WidgetState(id=at.button[0].id, trigger_value=True),
-            WidgetState(id=at.checkbox[0].id, bool_value=True),
+    run_sync(
+        at._run(
+            widget_state=forged_many(
+                WidgetState(id=at.button[0].id, trigger_value=True),
+                WidgetState(id=at.checkbox[0].id, bool_value=True),
+            )
         )
     )
 
@@ -434,7 +439,7 @@ def test_a_component_reads_arrow_tables_before_callbacks(
     at = AppTest.from_function(_table_component_app).run()
     component_id = at.get("component_instance")[0].proto.id
 
-    at._run(widget_state=forged(component_id, arrow_value=table))
+    run_sync(at._run(widget_state=forged(component_id, arrow_value=table)))
 
     assert not at.exception
     assert at.markdown[0].value == expected
@@ -456,8 +461,12 @@ def test_an_old_pyarrow_never_reads_a_client_arrow_table(
     with patch(
         "streamlit.dataframe_util.is_pyarrow_version_less_than", return_value=True
     ):
-        at._run(
-            widget_state=forged(component_id, arrow_value=_arrow_table(b"not arrow"))
+        run_sync(
+            at._run(
+                widget_state=forged(
+                    component_id, arrow_value=_arrow_table(b"not arrow")
+                )
+            )
         )
 
     assert "pyarrow" in at.exception[0].message
@@ -474,7 +483,7 @@ def test_a_wrong_type_for_a_disabled_widget_does_not_stick_the_session() -> None
     """A forged field for a disabled widget is refused without raising, then or later."""
     at = AppTest.from_function(_disabled_slider_app).run()
 
-    at._run(widget_state=forged(at.slider[0].id, string_value="x"))
+    run_sync(at._run(widget_state=forged(at.slider[0].id, string_value="x")))
     at.run()
 
     assert not at.exception
@@ -532,7 +541,7 @@ def test_a_value_outside_the_options_is_refused(
     at.run()
     assert at.session_state.calls == ["pick", "size", "tags"]
 
-    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+    run_sync(at._run(widget_state=forged(at.get(widget)[0].id, **field)))
 
     assert not at.exception
     assert at.session_state.calls == ["pick", "size", "tags"]
@@ -556,7 +565,7 @@ def test_one_of_the_options_is_accepted(
     """A legal choice runs its callback once, and then passes as unchanged."""
     at = AppTest.from_function(_option_app).run()
 
-    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+    run_sync(at._run(widget_state=forged(at.get(widget)[0].id, **field)))
 
     assert at.get(widget)[0].value == expected
     assert at.session_state.calls == [_OPTION_KEYS[widget]]
@@ -610,7 +619,7 @@ def test_a_shared_label_is_accepted(
     """A browser sends a shared format_func label as shown, so it is kept."""
     at = AppTest.from_function(_shared_label_app).run()
 
-    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+    run_sync(at._run(widget_state=forged(at.get(widget)[0].id, **field)))
 
     assert at.get(widget)[0].value == expected
     assert at.session_state.calls == [_OPTION_KEYS[widget]]
@@ -621,9 +630,11 @@ def test_a_shared_label_repeated_past_its_options_is_refused() -> None:
     """A label is listed at most as often as options show it."""
     at = AppTest.from_function(_shared_label_app).run()
 
-    at._run(
-        widget_state=forged(
-            at.multiselect[0].id, string_array_value=_labels("odd", "odd", "odd")
+    run_sync(
+        at._run(
+            widget_state=forged(
+                at.multiselect[0].id, string_array_value=_labels("odd", "odd", "odd")
+            )
         )
     )
 
@@ -667,9 +678,11 @@ def test_multiselect_limits_repeats_to_held_count(
     at = AppTest.from_function(_repeated_default_app).run()
 
     with patch_config_options({"global.e2eTest": True}):
-        at._run(
-            widget_state=forged(
-                at.multiselect[0].id, string_array_value=_labels(*labels)
+        run_sync(
+            at._run(
+                widget_state=forged(
+                    at.multiselect[0].id, string_array_value=_labels(*labels)
+                )
             )
         )
 
@@ -700,13 +713,17 @@ def _repeated_default_form_app() -> None:
 
 
 def _submit_tags(at: AppTest, labels: tuple[str, ...]) -> None:
-    at._run(
-        widget_state=forged_many(
-            WidgetState(id=_widget_id(at, "tags"), string_array_value=_labels(*labels)),
-            WidgetState(
-                id=_widget_id(at, "pills"), string_array_value=_labels(*labels)
-            ),
-            WidgetState(id=_widget_id(at, "save"), trigger_value=True),
+    run_sync(
+        at._run(
+            widget_state=forged_many(
+                WidgetState(
+                    id=_widget_id(at, "tags"), string_array_value=_labels(*labels)
+                ),
+                WidgetState(
+                    id=_widget_id(at, "pills"), string_array_value=_labels(*labels)
+                ),
+                WidgetState(id=_widget_id(at, "save"), trigger_value=True),
+            )
         )
     )
 
@@ -761,9 +778,11 @@ def test_a_shared_label_at_a_range_end_is_accepted(refusal_logs: list[str]) -> N
     at = AppTest.from_function(_shared_label_range_app).run()
 
     with patch_config_options({"global.e2eTest": True}):
-        at._run(
-            widget_state=forged(
-                at.select_slider[0].id, string_array_value=_labels("jan", "mar")
+        run_sync(
+            at._run(
+                widget_state=forged(
+                    at.select_slider[0].id, string_array_value=_labels("jan", "mar")
+                )
             )
         )
 
@@ -799,12 +818,14 @@ def test_swapped_unique_range_labels_resync_on_format_func_change(
     at = AppTest.from_function(_swapped_unique_range_labels_app).run()
 
     with patch_config_options({"global.e2eTest": True}):
-        at._run(
-            widget_state=forged_many(
-                WidgetState(id=_widget_id(at, "swap"), bool_value=True),
-                WidgetState(
-                    id=_widget_id(at, "rng"), string_array_value=_labels("A", "C")
-                ),
+        run_sync(
+            at._run(
+                widget_state=forged_many(
+                    WidgetState(id=_widget_id(at, "swap"), bool_value=True),
+                    WidgetState(
+                        id=_widget_id(at, "rng"), string_array_value=_labels("A", "C")
+                    ),
+                )
             )
         )
 
@@ -823,7 +844,7 @@ def test_a_new_session_keeps_a_shared_label() -> None:
     restored = first._tree.get_widget_states()
 
     fresh = AppTest.from_function(_shared_label_app)
-    fresh._run(widget_state=restored)
+    run_sync(fresh._run(widget_state=restored))
 
     # Each label resolves as it does for a browser.
     assert fresh.selectbox[0].value == 3
@@ -863,7 +884,7 @@ def test_accept_new_options_takes_new_text(
     """With accept_new_options, any non-empty text is legal."""
     at = AppTest.from_function(_new_option_app).run()
 
-    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+    run_sync(at._run(widget_state=forged(at.get(widget)[0].id, **field)))
 
     assert at.get(widget)[0].value == expected
     assert at.session_state.changes == 1
@@ -882,7 +903,7 @@ def test_accept_new_options_refuses_empty_or_repeated_text(
     """Empty text is no option, and a new option can be listed once."""
     at = AppTest.from_function(_new_option_app).run()
 
-    at._run(widget_state=forged(at.get(widget)[0].id, **field))
+    run_sync(at._run(widget_state=forged(at.get(widget)[0].id, **field)))
 
     assert at.selectbox[0].value == "Paris"
     assert at.multiselect[0].value == []
@@ -903,7 +924,7 @@ def test_a_choice_is_checked_against_the_options_the_user_saw() -> None:
     """Options the click itself removes are reconciled after the callback runs."""
     at = AppTest.from_function(_narrowing_app).run()
 
-    at._run(widget_state=forged(at.selectbox[0].id, string_value="c"))
+    run_sync(at._run(widget_state=forged(at.selectbox[0].id, string_value="c")))
 
     assert at.session_state.narrow is True
     assert at.selectbox[0].options == ["a", "b"]
@@ -958,11 +979,13 @@ _LEGAL_CHOICES: dict[str, dict[str, Any]] = {
 
 def _send_legal_values(at: AppTest, legal: dict[str, dict[str, Any]]) -> None:
     """Change each widget in ``legal`` away from its default, as a browser does."""
-    at._run(
-        widget_state=forged_many(
-            *(
-                WidgetState(id=_widget_id(at, key), **field)
-                for key, field in legal.items()
+    run_sync(
+        at._run(
+            widget_state=forged_many(
+                *(
+                    WidgetState(id=_widget_id(at, key), **field)
+                    for key, field in legal.items()
+                )
             )
         )
     )
@@ -999,7 +1022,7 @@ def test_a_choice_outside_the_options_is_refused(
     _send_legal_values(at, _LEGAL_CHOICES)
     chosen = _chosen_values(at)
 
-    at._run(widget_state=forged(_widget_id(at, key), **field))
+    run_sync(at._run(widget_state=forged(_widget_id(at, key), **field)))
 
     assert not at.exception
     assert at.session_state.calls == list(_LEGAL_CHOICES)
@@ -1012,9 +1035,11 @@ def test_a_menu_click_on_an_unknown_option_is_no_click() -> None:
     """A trigger for an option the menu never showed fires nothing."""
     at = AppTest.from_function(_choice_app).run()
 
-    at._run(
-        widget_state=forged(
-            _widget_id(at, "menu"), string_trigger_value={"data": "zzz"}
+    run_sync(
+        at._run(
+            widget_state=forged(
+                _widget_id(at, "menu"), string_trigger_value={"data": "zzz"}
+            )
         )
     )
 
@@ -1122,14 +1147,14 @@ def test_a_language_switch_keeps_pills_without_a_refusal(
             id=at.button_group[1].id, string_array_value=_labels("apple", "orange")
         ),
     )
-    at._run(widget_state=english_labels)
+    run_sync(at._run(widget_state=english_labels))
     assert at.session_state.calls == ["keyed", "keyed_multi"]
 
     with patch_config_options({"global.e2eTest": True}):
         at.session_state["lang"] = "es"
         at.run()
         # The old labels again, as a browser that has not applied the relabel.
-        at._run(widget_state=english_labels)
+        run_sync(at._run(widget_state=english_labels))
 
     assert not at.exception
     assert at.session_state.calls == ["keyed", "keyed_multi"]
@@ -1174,7 +1199,7 @@ def test_a_dialog_the_browser_cannot_dismiss_refuses_a_dismiss(
     ]
     assert len(trigger_ids) == 1
 
-    at._run(widget_state=forged(trigger_ids[0], trigger_value=True))
+    run_sync(at._run(widget_state=forged(trigger_ids[0], trigger_value=True)))
 
     assert not at.exception
     assert at.session_state.get("dismissed", False) is fires
@@ -1251,8 +1276,8 @@ def test_a_language_switch_resyncs_keyed_option_widgets_without_refusals(
     ]
     # Select non-default values, then run an unchanged rerun to verify no
     # spurious set_value churn when labels did not change.
-    at._run(widget_state=forged_many(*english_states))
-    at._run(widget_state=forged_many(*english_states))
+    run_sync(at._run(widget_state=forged_many(*english_states)))
+    run_sync(at._run(widget_state=forged_many(*english_states)))
     for key in ("ms", "sb", "rad", "ss_single", "ss_range"):
         assert at.get_by_key(key).proto.set_value is False
 
@@ -1262,7 +1287,7 @@ def test_a_language_switch_resyncs_keyed_option_widgets_without_refusals(
         else WidgetState(id=_widget_id(at, "switch"), trigger_value=True)
     )
     with patch_config_options({"global.e2eTest": True}):
-        at._run(widget_state=forged_many(trigger, *english_states))
+        run_sync(at._run(widget_state=forged_many(trigger, *english_states)))
 
         assert not at.exception
         assert refusal_logs == []
@@ -1300,7 +1325,7 @@ def test_a_language_switch_resyncs_keyed_option_widgets_without_refusals(
                 string_array_value=_labels("naranja", "pera"),
             ),
         ]
-        at._run(widget_state=forged_many(*spanish_edit_states))
+        run_sync(at._run(widget_state=forged_many(*spanish_edit_states)))
 
     assert not at.exception
     assert refusal_logs == []
@@ -1343,7 +1368,7 @@ def test_authored_none_option_stays_selected_and_resyncs_on_relabel(
         WidgetState(id=_widget_id(at, "rad_fmt"), string_value="Empty"),
     ]
     with patch_config_options({"global.e2eTest": True}):
-        at._run(widget_state=forged_many(*none_states))
+        run_sync(at._run(widget_state=forged_many(*none_states)))
 
         assert not at.exception
         assert refusal_logs == []
@@ -1353,10 +1378,12 @@ def test_authored_none_option_stays_selected_and_resyncs_on_relabel(
 
         # Switching format_func resyncs the authored None option to its new
         # label rather than emitting an empty set_value that clears it.
-        at._run(
-            widget_state=forged_many(
-                WidgetState(id=_widget_id(at, "es"), bool_value=True),
-                *none_states,
+        run_sync(
+            at._run(
+                widget_state=forged_many(
+                    WidgetState(id=_widget_id(at, "es"), bool_value=True),
+                    *none_states,
+                )
             )
         )
 
@@ -1397,14 +1424,16 @@ def test_clearable_authored_none_option_stays_empty_on_clear_and_reset(
         WidgetState(id=_widget_id(at, "rad"), string_value="A"),
     ]
     with patch_config_options({"global.e2eTest": True}):
-        at._run(widget_state=forged_many(*selected_a))
+        run_sync(at._run(widget_state=forged_many(*selected_a)))
         assert at.session_state["sb"] == "A"
         assert at.session_state["rad"] == "A"
 
-        at._run(
-            widget_state=forged_many(
-                WidgetState(id=_widget_id(at, "clear_btn"), trigger_value=True),
-                *selected_a,
+        run_sync(
+            at._run(
+                widget_state=forged_many(
+                    WidgetState(id=_widget_id(at, "clear_btn"), trigger_value=True),
+                    *selected_a,
+                )
             )
         )
         assert not at.exception
@@ -1416,14 +1445,16 @@ def test_clearable_authored_none_option_stays_empty_on_clear_and_reset(
             assert not proto.HasField("raw_value")
 
         # 2. Select "A" again, then remove "A" from options so value_needs_reset fires.
-        at._run(widget_state=forged_many(*selected_a))
+        run_sync(at._run(widget_state=forged_many(*selected_a)))
         assert at.session_state["sb"] == "A"
         assert at.session_state["rad"] == "A"
 
-        at._run(
-            widget_state=forged_many(
-                WidgetState(id=_widget_id(at, "drop_a"), bool_value=True),
-                *selected_a,
+        run_sync(
+            at._run(
+                widget_state=forged_many(
+                    WidgetState(id=_widget_id(at, "drop_a"), bool_value=True),
+                    *selected_a,
+                )
             )
         )
 

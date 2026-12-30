@@ -64,6 +64,10 @@ _THREAD_STARTING_MODULES: Final = {
 # fails the whole `streamlit` install if any of them is required there.
 _NO_EMSCRIPTEN_WHEEL: Final = frozenset({"httptools", "uvloop", "watchdog"})
 
+# Dependencies that only the CLI and the server startup use. Browser hosts call the
+# ASGI app directly, so installing these there only slows down the app start.
+_SERVER_ONLY: Final = frozenset({"requests", "uvicorn", "websockets"})
+
 _EMSCRIPTEN_MARKER_ENV: Final = {
     "sys_platform": "emscripten",
     "platform_system": "Emscripten",
@@ -111,14 +115,14 @@ def test_thread_starting_modules_are_known() -> None:
 
 
 def test_emscripten_markers_skip_dependencies_only_on_emscripten() -> None:
-    """Dependencies without an Emscripten wheel aren't required on Emscripten.
+    """Dependencies that have no wheel or no use on Emscripten aren't required there.
 
     They must stay required on Linux and macOS, so the markers don't change
     what a normal install gets.
     """
     checked: set[str] = set()
     for requirement, extra in _list_requirements():
-        if requirement.name not in _NO_EMSCRIPTEN_WHEEL:
+        if requirement.name not in _NO_EMSCRIPTEN_WHEEL | _SERVER_ONLY:
             continue
         checked.add(requirement.name)
         marker = requirement.marker
@@ -128,11 +132,12 @@ def test_emscripten_markers_skip_dependencies_only_on_emscripten() -> None:
         assert marker.evaluate({**_LINUX_MARKER_ENV, "extra": extra})
         assert marker.evaluate({**_MACOS_MARKER_ENV, "extra": extra})
 
-    assert checked == _NO_EMSCRIPTEN_WHEEL
+    assert checked == _NO_EMSCRIPTEN_WHEEL | _SERVER_ONLY
 
 
-def test_runtime_does_not_import_click(tmp_path: Path) -> None:
-    """Importing Streamlit, loading config, and preparing the app don't import click.
+def test_runtime_does_not_import_server_dependencies(tmp_path: Path) -> None:
+    """Importing Streamlit, loading config, and preparing and creating the app don't
+    import click or the packages that only a server needs.
 
     Browser hosts leave click out. The ASGI lifespan of ``st.App`` loads the
     config and runs ``prepare_streamlit_environment``, so neither may need it.
@@ -146,7 +151,11 @@ def test_runtime_does_not_import_click(tmp_path: Path) -> None:
         "from streamlit.web import bootstrap\n"
         "config.get_option('server.port')\n"
         "bootstrap.prepare_streamlit_environment(sys.argv[1])\n"
-        "print('click' in sys.modules)\n"
+        "from streamlit.starlette import App\n"
+        "from streamlit.web.server.starlette import starlette_routes\n"
+        "App(sys.argv[1])._build_starlette_app()\n"
+        f"unwanted = {sorted({'click'} | _SERVER_ONLY)}\n"
+        "print([name for name in unwanted if name in sys.modules])\n"
     )
     # A STREAMLIT_* variable with a value would legitimately import click to
     # convert it.
@@ -165,4 +174,4 @@ def test_runtime_does_not_import_click(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "False"
+    assert result.stdout.strip() == "[]"

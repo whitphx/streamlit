@@ -14,12 +14,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import inspect
 import types
 from collections import ChainMap, UserDict, UserList
 from collections.abc import (
     AsyncGenerator,
+    AsyncIterable,
     Callable,
     Generator,
     ItemsView,
@@ -35,7 +37,7 @@ from typing import (
     cast,
 )
 
-from streamlit import dataframe_util, type_util
+from streamlit import dataframe_util, env_util, type_util
 from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
 from streamlit.runtime.metrics_util import gather_metrics
 from streamlit.string_util import (
@@ -128,6 +130,13 @@ class WriteMixin:
             is a string. Otherwise, this is a list of all the streamed objects.
             The return value is fully compatible as input for ``st.write``.
 
+            .. note::
+                Browser-based builds of Streamlit, which run on Emscripten, can
+                only update the app while a script awaits. There,
+                ``st.write_stream`` returns an awaitable of the full response,
+                and nothing is written until you ``await`` it. Async streams of
+                any type are accepted.
+
         Examples
         --------
         You can pass an OpenAI stream as shown in our tutorial, `Build a \
@@ -201,12 +210,17 @@ class WriteMixin:
         if inspect.isgeneratorfunction(stream) or inspect.isasyncgenfunction(stream):
             stream = stream()
 
-        # If the stream is an async generator, convert it to a sync generator:
-        if inspect.isasyncgen(stream):
+        # On Emscripten, async streams are iterated on the running event loop.
+        is_async = env_util.IS_EMSCRIPTEN and hasattr(stream, "__aiter__")
+
+        # Otherwise, if the stream is an async generator, convert it to a sync
+        # generator:
+        if inspect.isasyncgen(stream) and not is_async:
             stream = type_util.async_generator_to_sync(stream)
 
         try:
-            iter(stream)  # type: ignore
+            if not is_async:
+                iter(stream)  # type: ignore
         except TypeError as exc:
             raise StreamlitAPIException(
                 f"The provided input (type: {type(stream)}) cannot be iterated. "
@@ -214,18 +228,19 @@ class WriteMixin:
                 error_id="write-stream-not-iterable",
             ) from exc
 
-        # Iterate through the generator and write each chunk to the app
-        # with a type writer effect.
-        for chunk in stream:  # type: ignore
+        def write_chunk(chunk: Any) -> None:
+            """Write a chunk to the app with a type writer effect."""
+            nonlocal streamed_response, stream_container
+
             if type_util.is_openai_chunk(chunk):
                 # Try to convert OpenAI chat completion chunk to a string:
                 try:
                     if len(chunk.choices) == 0 or chunk.choices[0].delta is None:
                         # The choices list can be empty. E.g. when using the
                         # AzureOpenAI client, the first chunk will always be empty.
-                        chunk = ""  # noqa: PLW2901
+                        chunk = ""
                     else:
-                        chunk = chunk.choices[0].delta.content or ""  # noqa: PLW2901
+                        chunk = chunk.choices[0].delta.content or ""
                 except AttributeError as err:
                     raise StreamlitAPIException(
                         "Failed to parse the OpenAI ChatCompletionChunk. "
@@ -240,9 +255,9 @@ class WriteMixin:
                 # Try to convert OpenAI Responses API stream events to a string.
                 try:
                     if chunk.type in _OPENAI_RESPONSE_TEXT_EVENT_TYPES:
-                        chunk = chunk.delta or ""  # noqa: PLW2901
+                        chunk = chunk.delta or ""
                     else:
-                        chunk = ""  # noqa: PLW2901
+                        chunk = ""
                 except AttributeError as err:
                     raise StreamlitAPIException(
                         "Failed to parse the OpenAI Response stream event. "
@@ -256,7 +271,7 @@ class WriteMixin:
             if type_util.is_type(chunk, "langchain_core.messages.ai.AIMessageChunk"):
                 # Try to convert LangChain message chunk to a string:
                 try:
-                    chunk = chunk.content or ""  # noqa: PLW2901 # type: ignore[possibly-unbound-attribute] # ty: ignore[missing-union-attribute]
+                    chunk = chunk.content or ""  # type: ignore[possibly-unbound-attribute] # ty: ignore[missing-union-attribute]
                 except AttributeError as err:
                     raise StreamlitAPIException(
                         "Failed to parse the LangChain AIMessageChunk. "
@@ -270,7 +285,7 @@ class WriteMixin:
             if isinstance(chunk, str):
                 if not chunk:
                     # Empty strings can be ignored
-                    continue
+                    return
 
                 first_text = False
                 if not stream_container:
@@ -292,17 +307,41 @@ class WriteMixin:
                 self.write(chunk)
                 written_content.append(chunk)
 
-        flush_stream_response()
+        def finish() -> list[Any] | str:
+            """Write the remaining text and return the full response."""
+            flush_stream_response()
 
-        if not written_content:
-            # If nothing was streamed, return an empty string.
-            return ""
-        if len(written_content) == 1 and isinstance(written_content[0], str):
-            # If the output only contains a single string, return it as a string
-            return written_content[0]
+            if not written_content:
+                # If nothing was streamed, return an empty string.
+                return ""
+            if len(written_content) == 1 and isinstance(written_content[0], str):
+                # If the output only contains a single string, return it as a string
+                return written_content[0]
 
-        # Otherwise return it as a list of write-compatible objects
-        return written_content
+            # Otherwise return it as a list of write-compatible objects
+            return written_content
+
+        if env_util.IS_EMSCRIPTEN:
+
+            async def write_chunks() -> list[Any] | str:
+                # The sleeps let the event loop send each chunk to the browser, even
+                # if the stream itself never waits.
+                if is_async:
+                    async for chunk in cast("AsyncIterable[Any]", stream):
+                        write_chunk(chunk)
+                        await asyncio.sleep(0)
+                else:
+                    for chunk in stream:  # type: ignore
+                        write_chunk(chunk)
+                        await asyncio.sleep(0)
+                return finish()
+
+            return cast("list[Any] | str", write_chunks())
+
+        # Iterate through the generator and write each chunk to the app.
+        for chunk in stream:  # type: ignore
+            write_chunk(chunk)
+        return finish()
 
     @gather_metrics("write")
     def write(self, *args: Any, unsafe_allow_html: bool = False) -> None:

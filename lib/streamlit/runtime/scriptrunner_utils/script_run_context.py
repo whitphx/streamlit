@@ -41,7 +41,9 @@ from streamlit.runtime.forward_msg_cache import (
 )
 from streamlit.runtime.parallel_coordinator import ParallelFragmentCoordinator
 from streamlit.runtime.scriptrunner_utils.script_run_context_attr import (
-    SCRIPT_RUN_CONTEXT_ATTR_NAME,
+    SCRIPT_RUN_CONTEXT_ATTR_NAME,  # noqa: F401 - re-exported for existing imports
+    attach_ctx,
+    get_attached_ctx,
 )
 from streamlit.runtime.scriptrunner_utils.shared_run_state import SharedRunState
 
@@ -434,6 +436,10 @@ def add_script_run_ctx(
       / ``st.navigation`` if that matters. Locked in by
       ``test_add_script_run_ctx_self_attach_uses_main_script_hash_not_page_hash``.
 
+    On Emscripten, where no thread can start, only self-attach has an effect. It
+    attaches to the current context variables, which asyncio tasks copy when
+    they are created. A task that the script creates therefore needs no attach.
+
     Parameters
     ----------
     thread : threading.Thread or None
@@ -453,7 +459,7 @@ def add_script_run_ctx(
     if ctx is None:
         ctx = get_script_run_ctx()
     if ctx is not None:
-        setattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, ctx)
+        attach_ctx(thread, ctx)
 
     # ContextVars don't cross thread boundaries, so capture the parent's
     # FragmentThreadState and initialize it when the child thread starts.
@@ -532,8 +538,7 @@ def get_script_run_ctx(suppress_warning: bool = False) -> ScriptRunContext | Non
         The current thread's ScriptRunContext, or None if it doesn't have one.
 
     """
-    thread = threading.current_thread()
-    ctx: ScriptRunContext | None = getattr(thread, SCRIPT_RUN_CONTEXT_ATTR_NAME, None)
+    ctx = get_attached_ctx()
     if ctx is None and not suppress_warning:
         # Only warn about a missing ScriptRunContext if suppress_warning is False, and
         # we were started via `streamlit run`. Otherwise, the user is likely running a
@@ -542,7 +547,7 @@ def get_script_run_ctx(suppress_warning: bool = False) -> ScriptRunContext | Non
         _LOGGER.warning(
             "Thread '%s': missing ScriptRunContext! This warning can be ignored when "
             "running in bare mode.",
-            thread.name,
+            threading.current_thread().name,
         )
 
     return ctx

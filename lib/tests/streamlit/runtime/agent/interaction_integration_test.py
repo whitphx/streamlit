@@ -49,7 +49,7 @@ from tests.streamlit.runtime.agent import run_gate, usage_counts
 from tests.testutil import patch_config_options
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Iterable, Iterator
+    from collections.abc import AsyncGenerator, Awaitable, Iterable, Iterator
     from pathlib import Path
 
     from streamlit.runtime.app_session import AppSession
@@ -448,10 +448,10 @@ async def test_the_response_waits_for_the_last_run_of_a_chain(
     """
     original_run_script = ScriptRunner._run_script
 
-    def slow_later_runs(runner: ScriptRunner, rerun_data: RerunData) -> None:
+    def slow_later_runs(runner: ScriptRunner, rerun_data: RerunData) -> Awaitable[None]:
         if run_gate.count("runs") > 1:
             time.sleep(0.2)
-        original_run_script(runner, rerun_data)
+        return original_run_script(runner, rerun_data)
 
     with patch.object(ScriptRunner, "_run_script", slow_later_runs):
         async with _running_app(tmp_path, options, script) as app:

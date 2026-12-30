@@ -14,10 +14,11 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from streamlit import env_util
 from streamlit.errors import (
@@ -97,7 +98,11 @@ def _normalize_page_help(help: str | None) -> str:
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable, Coroutine
+
+    from streamlit.runtime.scriptrunner_utils.script_run_context import (
+        ScriptRunContext,
+    )
 
 
 class Page:
@@ -543,7 +548,7 @@ class Page:
         _raise_if_page_created_outside_run(self, raise_only_in_script_run=True)
         return self._external_url
 
-    def run(self) -> None:
+    def run(self) -> Awaitable[None] | None:
         """Execute the page.
 
         When a page is returned by ``st.navigation``, use the ``.run()`` method
@@ -553,6 +558,14 @@ class Page:
 
         For external URL pages, this method does nothing as the navigation
         to the external URL is handled by the frontend.
+
+        Returns
+        -------
+        Awaitable or None
+            Browser-based builds of Streamlit, which run on Emscripten, support
+            pages that are async functions or that contain a top-level ``await``.
+            For such a page, this returns an awaitable, and the page runs when
+            you ``await`` it. Otherwise, this returns ``None``.
 
         """
         # A page that st.navigation returned in bare Python (no script run) stays a
@@ -571,11 +584,11 @@ class Page:
 
         # External URL pages don't execute code - navigation is handled by frontend
         if self.is_external:
-            return
+            return None
 
         ctx = get_script_run_ctx()
         if not ctx:
-            return
+            return None
 
         with ctx.run_with_active_hash(self._script_hash):
             if isinstance(self._page, Path):
@@ -583,11 +596,24 @@ class Page:
                 module = types.ModuleType("__main__")
                 # We want __file__ to be the string path to the script
                 module.__dict__["__file__"] = str(self._page)
-                exec(code, module.__dict__)  # noqa: S102
-                return
+                # This returns a coroutine if the page has a top-level await, see
+                # ScriptCache.get_bytecode.
+                result = eval(code, module.__dict__)  # noqa: S307
+            elif self._page is not None:
+                result = self._page()
+            else:
+                result = None
 
-            if self._page is not None:
-                self._page()
+        if env_util.IS_EMSCRIPTEN and inspect.iscoroutine(result):
+            return self._run_async(result, ctx)
+        return None
+
+    async def _run_async(
+        self, coroutine: Coroutine[Any, Any, None], ctx: ScriptRunContext
+    ) -> None:
+        """Run the code of an async page with the page as the active script."""
+        with ctx.run_with_active_hash(self._script_hash):
+            await coroutine
 
     @property
     def _script_hash(self) -> str:

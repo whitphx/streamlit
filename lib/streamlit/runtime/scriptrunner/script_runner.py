@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from streamlit import config, env_util, runtime, util
 from streamlit.connections import query_telemetry
+from streamlit.coroutine_util import run_sync
 from streamlit.errors import FragmentStorageKeyError, StreamlitAPIException
 from streamlit.logger import get_logger
 from streamlit.proto.ClientState_pb2 import ClientState
@@ -66,7 +67,7 @@ from streamlit.signal_util import Signal
 from streamlit.source_util import page_sort_key
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Awaitable, Callable, Generator
 
     from streamlit.runtime.fragment import FragmentStorage
     from streamlit.runtime.pages_manager import PagesManager
@@ -175,7 +176,7 @@ what is said about the script thread applies to that task.
 # is designed to leverage our original v1 version of multi-page apps. This
 # function will be called to run the script in lieu of the main script. This
 # function simulates the v1 setup using the modern v2 commands (st.navigation)
-def _mpa_v1(main_script_path: str) -> None:
+def _mpa_v1(main_script_path: str) -> Awaitable[None] | None:
     from pathlib import Path
 
     from streamlit.commands.navigation import PageType, _navigation
@@ -212,7 +213,7 @@ def _mpa_v1(main_script_path: str) -> None:
         expanded=False,
     )
 
-    page.run()
+    return page.run()
 
 
 class ScriptRunner:
@@ -407,12 +408,13 @@ class ScriptRunner:
 
         if env_util.IS_EMSCRIPTEN:
             self._script_task = asyncio.get_running_loop().create_task(
-                self._run_script_task(), name="ScriptRunner.scriptTask"
+                self._run_script_thread(), name="ScriptRunner.scriptTask"
             )
             return
 
         self._script_thread = threading.Thread(
-            target=self._run_script_thread,
+            # Only scripts on Emscripten can await, so this never suspends.
+            target=lambda: run_sync(self._run_script_thread()),
             name="ScriptRunner.scriptThread",
             # Daemon so a hung script cannot block process exit.
             # See Note [Threading] above for the full consequences.
@@ -450,12 +452,8 @@ class ScriptRunner:
             )
         return ctx
 
-    async def _run_script_task(self) -> None:
-        """The entry point for the script task on Emscripten."""
-        self._run_script_thread()
-
-    def _run_script_thread(self) -> None:
-        """The entry point for the script thread.
+    async def _run_script_thread(self) -> None:
+        """The entry point for the script thread, or for the task on Emscripten.
 
         Processes the ScriptRequestQueue, which will at least contain the RERUN
         request that will trigger the first script-run.
@@ -498,7 +496,7 @@ class ScriptRunner:
                 # request that we'll handle immediately. When the script finishes,
                 # it's possible that another request has come in that we need to
                 # handle, which is why we call _run_script in a loop.
-                self._run_script(request.rerun_data)
+                await self._run_script(request.rerun_data)
                 request = self._requests.on_scriptrunner_ready()
 
             if request.type != ScriptRequestType.STOP:  # pragma: no cover - defensive
@@ -671,7 +669,7 @@ class ScriptRunner:
         finally:
             self._execing = False
 
-    def _run_script(self, rerun_data: RerunData) -> None:
+    async def _run_script(self, rerun_data: RerunData) -> None:
         """Run our script.
 
         Parameters
@@ -893,7 +891,7 @@ class ScriptRunner:
                 # assume is the main script directory.
                 module.__dict__["__file__"] = script_path
 
-            def code_to_exec(
+            async def code_to_exec(
                 code: Any = code,
                 module: types.ModuleType | None = module,
                 ctx: ScriptRunContext = ctx,
@@ -1045,9 +1043,17 @@ class ScriptRunner:
                             if self._script_entrypoint is not None:
                                 _invoke_script_entrypoint(self._script_entrypoint)
                             elif self._pages_manager.is_pages_directory_enabled:
-                                _mpa_v1(self._main_script_path)
+                                awaitable = _mpa_v1(self._main_script_path)
+                                if awaitable is not None:
+                                    await awaitable
                             else:
-                                exec(code, cast("types.ModuleType", module).__dict__)  # noqa: S102
+                                # This returns a coroutine if the script has a
+                                # top-level await, see ScriptCache.get_bytecode.
+                                result = eval(  # noqa: S307
+                                    code, cast("types.ModuleType", module).__dict__
+                                )
+                                if inspect.iscoroutine(result):
+                                    await result
                             with _recording_parallel_fragment_wait(ctx):
                                 coordinator.join()
                         except BaseException:
@@ -1075,7 +1081,7 @@ class ScriptRunner:
                 rerun_exception_data,
                 premature_stop,
                 uncaught_exception,
-            ) = exec_func_with_error_handling(code_to_exec, ctx)
+            ) = await exec_func_with_error_handling(code_to_exec, ctx)
             # setting the session state here triggers a yield-callback call
             # which reads self._requests and checks for rerun data
             self._session_state[SCRIPT_RUN_WITHOUT_ERRORS_KEY] = run_without_errors

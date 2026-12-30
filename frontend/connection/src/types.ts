@@ -135,6 +135,15 @@ export interface StreamlitEndpoints {
   buildDownloadUrl(url: string): string
 
   /**
+   * Download a file to the user's device for a host that runs the app without a
+   * Streamlit server, so that a link to `buildDownloadUrl` leads nowhere.
+   * Leave it undefined if the link works.
+   * @param url the URL as sent by the app, e.g. "/media/abc.csv". The response
+   * from the app names the file in its Content-Disposition header.
+   */
+  downloadFile?(url: string): Promise<void>
+
+  /**
    * Construct a URL for uploading a file.
    * @param url a relative or absolute URL. If `url` is absolute, it will be
    * returned unchanged. Otherwise, the return value will be a URL for fetching

@@ -275,6 +275,70 @@ describe("DownloadButton widget", () => {
     expect(props.endpoints.checkSourceUrlResponse).not.toHaveBeenCalled()
   })
 
+  describe("with a host that downloads files itself", () => {
+    it("passes the raw URL to the host instead of clicking a link", async () => {
+      const user = userEvent.setup()
+      const endpoints = mockEndpoints({
+        downloadFile: vi.fn().mockResolvedValue(undefined),
+      })
+      const props = getProps({}, { endpoints })
+      render(<DownloadButton {...props} />)
+
+      await user.click(screen.getByRole("button"))
+
+      expect(endpoints.downloadFile).toHaveBeenCalledExactlyOnceWith(
+        "/media/mockDownloadURL"
+      )
+      expect(anchorClickSpy).not.toHaveBeenCalled()
+      expect(endpoints.checkSourceUrlResponse).not.toHaveBeenCalled()
+      expect(props.widgetMgr.setTriggerValue).toHaveBeenCalledOnce()
+    })
+
+    it("shows an error if the download fails", async () => {
+      const user = userEvent.setup()
+      const endpoints = mockEndpoints({
+        downloadFile: vi.fn().mockRejectedValue(new Error("File not found")),
+      })
+      render(<DownloadButton {...getProps({}, { endpoints })} />)
+
+      await user.click(screen.getByRole("button"))
+
+      expect(
+        await screen.findByTestId("stDownloadButtonError")
+      ).toHaveTextContent("File not found")
+    })
+
+    it("downloads deferred files through the host", async () => {
+      const user = userEvent.setup()
+      const endpoints = mockEndpoints({
+        downloadFile: vi.fn().mockResolvedValue(undefined),
+      })
+      const props = getProps(
+        { deferredFileId: "test_file_id", url: "" },
+        { endpoints }
+      )
+      renderWithContexts(<DownloadButton {...props} />, {
+        backendOperationContext: {
+          backendOperationClient: {
+            requestDeferredFile: vi
+              .fn()
+              .mockResolvedValue({ url: "/media/generated_file" }),
+          } as unknown as BackendOperationClient,
+        },
+      })
+
+      await user.click(screen.getByRole("button"))
+
+      await vi.waitFor(() =>
+        expect(endpoints.downloadFile).toHaveBeenCalledExactlyOnceWith(
+          "/media/generated_file"
+        )
+      )
+      expect(anchorClickSpy).not.toHaveBeenCalled()
+      expect(endpoints.checkSourceUrlResponse).not.toHaveBeenCalled()
+    })
+  })
+
   describe("Deferred downloads", () => {
     it("renders deferred download button", () => {
       const props = getProps({

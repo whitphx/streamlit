@@ -112,6 +112,18 @@ export interface StreamlitEndpoints {
   buildComponentURL(componentName: string, path: string): string
 
   /**
+   * Load the page of a custom component for a host that runs the app without a
+   * Streamlit server, so that an iframe can't navigate to `buildComponentURL`.
+   * Leave it undefined if it can.
+   *
+   * The page is rendered with the iframe's `srcdoc` attribute, where relative
+   * URLs resolve against the app's URL. The returned HTML must therefore
+   * contain the scripts and styles that the component refers to.
+   * @param componentName The registered name of the component.
+   */
+  loadComponentHTML?(componentName: string): Promise<string>
+
+  /**
    * Return a URL to fetch data for the given bidirectional component.
    * @param componentName The registered name of the component.
    * @param path The path of the component resource to fetch, e.g. "script.js".

@@ -25,6 +25,7 @@ import {
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import { mockEndpoints } from "~lib/mocks/mocks"
 import { mockTheme } from "~lib/mocks/mockTheme"
+import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 import { renderWithContexts } from "~lib/test_util"
 import { bgColorToBaseString, toExportedTheme } from "~lib/theme/utils"
 import {
@@ -191,6 +192,86 @@ describe("ComponentInstance", () => {
       "src",
       "http://another.mock.url?streamlitUrl=http%3A%2F%2Flocalhost%3A3000%2F"
     )
+  })
+
+  describe("with a host that loads components itself", () => {
+    const renderInstance = (
+      endpoints: StreamlitEndpoints,
+      url?: string
+    ): void => {
+      renderWithContexts(
+        <ComponentInstance
+          element={createElementProp({}, [], { url })}
+          disabled={false}
+          widgetMgr={
+            new WidgetStateManager({
+              sendRerunBackMsg: vi.fn(),
+              formsDataChanged: vi.fn(),
+            })
+          }
+          componentRegistry={new ComponentRegistry(endpoints)}
+        />
+      )
+    }
+
+    it("renders the loaded HTML in the iframe", async () => {
+      const { promise, resolve } = Promise.withResolvers<string>()
+      const endpoints = mockEndpoints({
+        buildComponentURL: () => "http://no.server",
+        loadComponentHTML: vi.fn(() => promise),
+      })
+      renderInstance(endpoints)
+
+      const iframe = screen.getByTitle(MOCK_COMPONENT_NAME)
+      expect(iframe).not.toHaveAttribute("src")
+      expect(iframe).not.toHaveAttribute("srcdoc")
+
+      await act(async () => {
+        resolve("<p>Hi</p>")
+        await promise
+      })
+
+      expect(iframe).toHaveAttribute("srcdoc", "<p>Hi</p>")
+      expect(iframe).not.toHaveAttribute("src")
+      expect(endpoints.loadComponentHTML).toHaveBeenCalledExactlyOnceWith(
+        MOCK_COMPONENT_NAME
+      )
+      expect(endpoints.checkSourceUrlResponse).not.toHaveBeenCalled()
+    })
+
+    it("falls back to the component URL if loading fails", async () => {
+      const endpoints = mockEndpoints({
+        buildComponentURL: () => "http://no.server",
+        loadComponentHTML: vi.fn().mockRejectedValue(new Error("not found")),
+      })
+      renderInstance(endpoints)
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      const src =
+        "http://no.server?streamlitUrl=http%3A%2F%2Flocalhost%3A3000%2F"
+      expect(screen.getByTitle(MOCK_COMPONENT_NAME)).toHaveAttribute(
+        "src",
+        src
+      )
+      expect(endpoints.checkSourceUrlResponse).toHaveBeenCalledExactlyOnceWith(
+        src,
+        "Custom Component",
+        MOCK_COMPONENT_NAME
+      )
+    })
+
+    it("navigates to the component's own URL if it has one", () => {
+      const endpoints = mockEndpoints({ loadComponentHTML: vi.fn() })
+      renderInstance(endpoints, MOCK_COMPONENT_URL)
+
+      expect(screen.getByTitle(MOCK_COMPONENT_NAME)).toHaveAttribute(
+        "src",
+        "http://a.mock.url?streamlitUrl=http%3A%2F%2Flocalhost%3A3000%2F"
+      )
+      expect(endpoints.loadComponentHTML).not.toHaveBeenCalled()
+    })
   })
 
   it("includes StreamlitConfig.CUSTOM_COMPONENT_CLIENT_ID in queryString if set", () => {

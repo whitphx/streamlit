@@ -10,7 +10,7 @@
   "type": "module",
   "scripts": {
     "typecheck:all": "cd \"$INIT_CWD\" && tsc",
-    "build:types": "cd \"$INIT_CWD\" && tsc -p tsconfig.build.json --incremental false && node \"$PROJECT_CWD/typescript-config/finalize-declarations.mjs\""
+    "build:types": "cd \"$INIT_CWD\" && tsc -p tsconfig.build.json --incremental false && node \"../typescript-config/finalize-declarations.mjs\""
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",

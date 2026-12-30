@@ -18,10 +18,12 @@ import asyncio
 import sys
 import time
 import traceback
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Final, NamedTuple
 
+from streamlit import env_util
 from streamlit.components.lib.local_component_registry import LocalComponentRegistry
 from streamlit.components.v2.component_manager import BidiComponentManager
 from streamlit.logger import get_logger
@@ -170,17 +172,31 @@ class AsyncObjects(NamedTuple):
     stopped: asyncio.Future[None]
 
 
+# The Runtime of the app that the current context runs for. Only set on
+# Emscripten, where one process can host several apps, see
+# `Runtime.bind_to_context`.
+_context_runtime: ContextVar[Runtime | None] = ContextVar(
+    "streamlit_runtime", default=None
+)
+
+
 class Runtime:
+    # The only Runtime of the process. On Emscripten, the first one, which
+    # contexts without a bound Runtime use.
     _instance: Runtime | None = None
 
     @classmethod
     def instance(cls) -> Runtime:
         """Return the singleton Runtime instance. Raise an Error if the
         Runtime hasn't been created yet.
+
+        On Emscripten, return the Runtime that is bound to the current context,
+        if there is one.
         """
-        if cls._instance is None:
+        runtime = _context_runtime.get() or cls._instance
+        if runtime is None:
             raise RuntimeError("Runtime hasn't been created!")
-        return cls._instance
+        return runtime
 
     @classmethod
     def exists(cls) -> bool:
@@ -191,7 +207,7 @@ class Runtime:
         the Runtime will not exist, and various Streamlit functions need
         to adapt.
         """
-        return cls._instance is not None
+        return (_context_runtime.get() or cls._instance) is not None
 
     def __init__(self, config: RuntimeConfig) -> None:
         """Create a Runtime instance. It won't be started yet.
@@ -204,9 +220,12 @@ class Runtime:
         config
             Config options.
         """
-        if Runtime._instance is not None:
+        if env_util.IS_EMSCRIPTEN:
+            self.bind_to_context()
+        elif Runtime._instance is not None:
             raise RuntimeError("Runtime instance already exists!")
-        Runtime._instance = self
+        if Runtime._instance is None:
+            Runtime._instance = self
 
         # Will be created when we start.
         self._async_objs: AsyncObjects | None = None
@@ -264,6 +283,17 @@ class Runtime:
         # Register session manager for session event metrics if it implements StatsProvider
         if isinstance(self._session_mgr, StatsProvider):
             self._stats_mgr.register_provider(self._session_mgr)
+
+    def bind_to_context(self) -> None:
+        """Make this the Runtime that `Runtime.instance()` returns in the current
+        context and in the asyncio tasks created from it.
+
+        Only for Emscripten. A browser host can run several apps in one process,
+        for example when several tabs share a worker. Code that runs for an app
+        then finds the Runtime of that app. This relies on scripts not running in
+        their own threads, because threads don't inherit the context.
+        """
+        _context_runtime.set(self)
 
     @property
     def state(self) -> RuntimeState:

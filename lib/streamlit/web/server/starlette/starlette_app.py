@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from streamlit import config
+from streamlit import config, env_util
 from streamlit.errors import StreamlitAPIException, StreamlitInvalidParameterTypeError
 from streamlit.web.server.server_util import get_cookie_secret
 from streamlit.web.server.starlette.starlette_app_utils import (
@@ -962,6 +962,9 @@ class App:
                 "Runtime not initialized. Call _create_runtime before lifespan."
             )
 
+        if env_util.IS_EMSCRIPTEN:
+            self._runtime.bind_to_context()
+
         # Set server mode for metrics tracking.
         # We need to detect if the app is mounted on another framework (FastAPI, etc.)
         # based on the _external_lifespan flag, which is set when lifespan() is called.
@@ -1068,6 +1071,10 @@ class App:
 
         if self._starlette_app is None:
             self._starlette_app = self._build_starlette_app()
+
+        if env_util.IS_EMSCRIPTEN and self._runtime is not None:
+            # Another app in this process may have its own Runtime.
+            self._runtime.bind_to_context()
 
         # Auto-start runtime for mounted apps that didn't use lifespan().
         # This handles the common pattern: Mount("/st", App("main.py"))

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import os
 import shutil
 import tempfile
@@ -103,6 +104,34 @@ class RuntimeSingletonTest(unittest.TestCase):
         Runtime(MagicMock())
         with pytest.raises(RuntimeError):
             Runtime(MagicMock())
+
+    @patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+    def test_contexts_have_their_own_runtime_on_emscripten(self):
+        """Each context, and the tasks created in it, finds its own Runtime."""
+
+        async def run_app() -> bool:
+            runtime = Runtime(MagicMock())
+            await asyncio.sleep(0)  # Let the other app create its Runtime.
+
+            async def script() -> Runtime:
+                return Runtime.instance()
+
+            return await asyncio.create_task(script()) is runtime
+
+        async def run_apps() -> list[bool]:
+            return await asyncio.gather(run_app(), run_app())
+
+        assert asyncio.run(run_apps()) == [True, True]
+
+    @patch("streamlit.env_util.IS_EMSCRIPTEN", True)
+    def test_context_without_runtime_uses_the_first_on_emscripten(self):
+        """A context that no Runtime is bound to falls back to the first one."""
+        assert not Runtime.exists()
+        first = contextvars.Context().run(Runtime, MagicMock())
+        contextvars.Context().run(Runtime, MagicMock())
+
+        assert Runtime.exists()
+        assert Runtime.instance() is first
 
     def test_instance_class_method(self):
         """Runtime.instance() returns our singleton instance."""

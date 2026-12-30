@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 import unittest
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
@@ -2442,25 +2442,6 @@ class ScriptRunnerTest(unittest.TestCase):
             "ScriptRunner event loop is no longer available"
         )
 
-    @patch("streamlit.env_util.IS_EMSCRIPTEN", True)
-    def test_event_loop_is_neither_installed_nor_cleared_on_emscripten(self) -> None:
-        """On Emscripten (Pyodide), the runner leaves the host's loop policy alone.
-
-        Pyodide's loop policy treats ``set_event_loop`` as replacing its default
-        loop, so neither the install nor the shutdown detach may call it.
-        """
-        scriptrunner = TestScriptRunner("good_script.py")
-        with patch(
-            "streamlit.runtime.scriptrunner.script_runner.asyncio.set_event_loop"
-        ) as mock_set_event_loop:
-            scriptrunner.request_rerun(RerunData())
-            scriptrunner.start()
-            scriptrunner.join()
-
-        self._assert_no_exceptions(scriptrunner)
-        assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS in scriptrunner.events
-        mock_set_event_loop.assert_not_called()
-
     def test_event_loop_persists_across_reruns(self):
         """The same loop object is current on every rerun of a session."""
         scriptrunner = TestScriptRunner("asyncio_event_loop.py")
@@ -2893,6 +2874,78 @@ def mock_runtime() -> Iterator[MagicMock]:
     Runtime._instance = runtime_instance
     yield runtime_instance
     Runtime._instance = None
+
+
+async def _run_on_emscripten(*runners: TestScriptRunner) -> None:
+    """Start the runners like a session does on Emscripten and wait for them."""
+    for runner in runners:
+        runner.start()
+    tasks = [runner._script_task for runner in runners]
+    assert all(task is not None for task in tasks)
+    await asyncio.gather(*cast("list[asyncio.Task[None]]", tasks))
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_script_runs_in_a_task_on_emscripten() -> None:
+    """Without threads, the script and its reruns run on the running event loop."""
+    runner = TestScriptRunner("rerun_once_then_finish.py")
+
+    asyncio.run(_run_on_emscripten(runner))
+
+    assert runner.script_thread_exceptions == []
+    assert ScriptRunnerEvent.SCRIPT_STOPPED_FOR_RERUN in runner.events
+    assert runner.events[-1] == ScriptRunnerEvent.SHUTDOWN
+    assert runner.text_deltas()
+    # The caller is outside of the script task, with or without a running loop.
+    assert not runner._is_in_script_thread()
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_script_runner_starts_only_once_on_emscripten() -> None:
+    """A second start is rejected, as it is with a script thread."""
+
+    async def start_twice() -> None:
+        runner = TestScriptRunner("good_script.py")
+        await _run_on_emscripten(runner)
+        with pytest.raises(RuntimeError, match="was already started"):
+            runner.start()
+
+    asyncio.run(start_twice())
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_event_loop_is_neither_installed_nor_cleared_on_emscripten() -> None:
+    """On Emscripten (Pyodide), the runner leaves the host's loop policy alone.
+
+    Pyodide's loop policy treats ``set_event_loop`` as replacing its default
+    loop, so neither the install nor the shutdown detach may call it.
+    """
+
+    async def run() -> None:
+        runner = TestScriptRunner("good_script.py")
+        with patch(
+            "streamlit.runtime.scriptrunner.script_runner.asyncio.set_event_loop"
+        ) as mock_set_event_loop:
+            await _run_on_emscripten(runner)
+
+        assert runner.script_thread_exceptions == []
+        assert ScriptRunnerEvent.SCRIPT_STOPPED_WITH_SUCCESS in runner.events
+        mock_set_event_loop.assert_not_called()
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("mock_runtime", "emscripten_without_threads")
+def test_stop_request_interrupts_the_script_on_emscripten() -> None:
+    """A stop request that arrives before the task runs prevents the run."""
+
+    async def run() -> TestScriptRunner:
+        runner = TestScriptRunner("good_script.py")
+        runner.request_stop()
+        await _run_on_emscripten(runner)
+        return runner
+
+    assert asyncio.run(run()).events == [ScriptRunnerEvent.SHUTDOWN]
 
 
 def test_get_script_run_ctx_raises_without_a_context_on_the_script_thread() -> None:

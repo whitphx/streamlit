@@ -52,10 +52,7 @@ _THREAD_STARTING_MODULES: Final = {
     "runtime/parallel_coordinator.py": (
         "fragment.py runs parallel fragments inline on Emscripten."
     ),
-    "runtime/scriptrunner/script_runner.py": (
-        "The script thread isn't supported on Emscripten yet; browser hosts "
-        "such as stlite replace it."
-    ),
+    "runtime/scriptrunner/script_runner.py": "Runs in an asyncio task on Emscripten.",
     "watcher/polling_path_watcher.py": "Polls on the event loop on Emscripten.",
     "web/bootstrap.py": "Only runs for `streamlit run` and `App.run()`.",
 }

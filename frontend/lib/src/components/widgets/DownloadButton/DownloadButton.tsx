@@ -87,7 +87,9 @@ function DownloadButton(props: Props): ReactElement {
     const isDeferred = Boolean(deferredFileId?.length)
     // Skip the source check when there is no URL (e.g. a disabled callable
     // download): checking an empty URL would re-fetch the current page.
-    if (!isDeferred && url) {
+    // It is also skipped when the host downloads the file, because no server
+    // answers the check.
+    if (!isDeferred && url && !endpoints.downloadFile) {
       // Since we use a hidden link to download, we can't use the onerror event
       // to catch src url load errors. Catch with direct check instead.
       void endpoints.checkSourceUrlResponse(downloadUrl, "Download Button")
@@ -106,6 +108,11 @@ function DownloadButton(props: Props): ReactElement {
     try {
       const response =
         await backendOperationClient.requestDeferredFile(deferredFileId)
+
+      if (endpoints.downloadFile) {
+        await endpoints.downloadFile(response.url)
+        return
+      }
 
       const resolvedDownloadUrl = endpoints.buildDownloadUrl(response.url)
 
@@ -136,6 +143,15 @@ function DownloadButton(props: Props): ReactElement {
     enforceDownloadInNewTab,
   ])
 
+  const handleHostDownload = useCallback(async (): Promise<void> => {
+    setError(null)
+    try {
+      await endpoints.downloadFile?.(url)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Download failed")
+    }
+  }, [endpoints, url])
+
   const handleDownloadClick = useCallback((): void => {
     if (disabled) {
       return
@@ -154,6 +170,8 @@ function DownloadButton(props: Props): ReactElement {
     if (isDeferred) {
       // Handle deferred download
       void handleDeferredDownload()
+    } else if (endpoints.downloadFile) {
+      void handleHostDownload()
     } else {
       // Downloads are only done on links, so create a hidden one and click it
       // for the user.
@@ -172,6 +190,8 @@ function DownloadButton(props: Props): ReactElement {
     fragmentId,
     deferredFileId,
     handleDeferredDownload,
+    handleHostDownload,
+    endpoints,
     downloadUrl,
     enforceDownloadInNewTab,
   ])

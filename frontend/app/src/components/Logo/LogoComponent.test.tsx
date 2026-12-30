@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import { userEvent } from "@testing-library/user-event"
 
+import { MediaResolverContext } from "@streamlit/lib"
 import { render, renderWithContexts } from "@streamlit/lib/testing"
 import { Logo as LogoProto } from "@streamlit/protobuf"
 
@@ -128,6 +129,22 @@ describe("LogoComponent", () => {
     expect(logo).toHaveAttribute("src", "https://example.com/icon.png")
     expect(mockEndpoints.buildMediaURL).toHaveBeenCalledWith(
       "https://example.com/icon.png"
+    )
+  })
+
+  it("uses the URL from the media resolver if there is one", async () => {
+    const resolve = vi.fn().mockResolvedValue({ url: "blob:logo" })
+    render(
+      <MediaResolverContext.Provider value={resolve}>
+        <LogoComponent {...getProps({ appLogo: sampleLogo })} />
+      </MediaResolverContext.Provider>
+    )
+
+    const logo = screen.getByTestId("stLogo")
+    expect(logo).not.toHaveAttribute("src")
+    await waitFor(() => expect(logo).toHaveAttribute("src", "blob:logo"))
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(
+      "https://example.com/logo.png"
     )
   })
 

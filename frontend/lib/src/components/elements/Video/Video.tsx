@@ -22,6 +22,7 @@ import { type SubtitleTrack, Video as VideoProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { useCrossOriginAttribute } from "~lib/hooks/useCrossOriginAttribute"
+import { useMediaURL } from "~lib/hooks/useMediaURL"
 import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 import type { WidgetStateManager as ElementStateManager } from "~lib/WidgetStateManager"
 
@@ -32,6 +33,37 @@ export interface VideoProps {
   endpoints: StreamlitEndpoints
   element: VideoProto
   elementMgr: ElementStateManager
+}
+
+function Subtitle({
+  subtitle,
+  isDefault,
+  endpoints,
+}: Readonly<{
+  subtitle: SubtitleTrack.$Properties
+  isDefault: boolean
+  endpoints: StreamlitEndpoints
+}>): ReactElement {
+  const rawUrl = `${subtitle.url}`
+  const src = useMediaURL(rawUrl, endpoints.buildMediaURL(rawUrl))
+
+  // Since there is no onerror event for track elements, we can't use the onerror event
+  // to catch src url load errors. Catch with direct check instead.
+  useEffect(() => {
+    if (src !== undefined) {
+      void endpoints.checkSourceUrlResponse(src, "Video Subtitle")
+    }
+  }, [src, endpoints])
+
+  return (
+    <track
+      kind="captions"
+      src={src}
+      label={`${subtitle.label}`}
+      default={isDefault}
+      data-testid="stVideoSubtitle"
+    />
+  )
 }
 
 function Video({
@@ -59,6 +91,11 @@ function Video({
     : trimmedAlt
 
   let crossOrigin = useCrossOriginAttribute(url)
+  const isYouTube = type === VideoProto.Type.YOUTUBE_IFRAME
+  const src = useMediaURL(
+    isYouTube ? undefined : url,
+    isYouTube ? undefined : endpoints.buildMediaURL(url)
+  )
 
   const preventAutoplay = useMemo<boolean>(() => {
     if (!element.id) {
@@ -80,26 +117,6 @@ function Video({
     }
     return preventAutoplayState ?? false
   }, [element.id, elementMgr])
-
-  // Create a stable dependency for checking subtitle source urls
-  const subtitleSrcArrString = useMemo(() => {
-    return JSON.stringify(
-      subtitles.map(subtitle => endpoints.buildMediaURL(`${subtitle.url}`))
-    )
-  }, [subtitles, endpoints])
-
-  // Check the video's subtitles for load errors
-  useEffect(() => {
-    const subtitleSrcArr: string[] = JSON.parse(subtitleSrcArrString)
-    if (subtitleSrcArr.length === 0) return
-
-    // Since there is no onerror event for track elements, we can't use the onerror event
-    // to catch src url load errors. Catch with direct check instead.
-    subtitleSrcArr.forEach(subtitleSrc => {
-      // eslint-disable-next-line @typescript-eslint/no-floating-promises -- TODO: Fix this
-      endpoints.checkSourceUrlResponse(subtitleSrc, "Video Subtitle")
-    })
-  }, [subtitleSrcArrString, endpoints])
 
   // Handle startTime changes
   useEffect(() => {
@@ -220,7 +237,7 @@ function Video({
 
   // Is this a YouTube link? If so we need a fancier tag.
   // NOTE: This part assumes the URL is already an "embed" link.
-  if (type === VideoProto.Type.YOUTUBE_IFRAME) {
+  if (isYouTube) {
     return (
       <StyledVideoIframe
         className="stVideo"
@@ -267,20 +284,18 @@ function Video({
       aria-label={accessibleName}
       muted={muted}
       autoPlay={autoplay && !preventAutoplay}
-      src={endpoints.buildMediaURL(url)}
+      src={src}
       crossOrigin={crossOrigin}
       onError={handleVideoError}
     >
       {subtitles.map((subtitle: SubtitleTrack.$Properties, idx: number) => (
-        <track
+        <Subtitle
           // TODO: Update to match React best practices
           // eslint-disable-next-line react/no-array-index-key
           key={idx}
-          kind="captions"
-          src={endpoints.buildMediaURL(`${subtitle.url}`)}
-          label={`${subtitle.label}`}
-          default={idx === 0}
-          data-testid="stVideoSubtitle"
+          subtitle={subtitle}
+          isDefault={idx === 0}
+          endpoints={endpoints}
         />
       ))}
     </StyledVideo>

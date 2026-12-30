@@ -14,8 +14,15 @@
  * limitations under the License.
  */
 
+import { getLogger } from "loglevel"
+
 import type { IGuestToHostMessage } from "~lib/hostComm/types"
-import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
+import type {
+  ResolvedMediaURL,
+  StreamlitEndpoints,
+} from "~lib/StreamlitEndpoints"
+
+const LOG = getLogger("Favicon")
 
 function iconToUrl(icon: string): string {
   const iconRegexp = /^:(.+)\/(.+):$/
@@ -27,6 +34,12 @@ function iconToUrl(icon: string): string {
 
   return `https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsrounded/${matchResult[2]}/default/24px.svg`
 }
+
+// Identifies the latest call, so that media that loads late doesn't replace a
+// newer favicon.
+let latestRequest = 0
+/** Releases the media URL that the current favicon uses, if any. */
+let releaseFavicon: (() => void) | undefined
 
 /**
  * Set the provided url/emoji as the page favicon.
@@ -40,12 +53,33 @@ export function handleFavicon(
   sendMessageToHost: (message: IGuestToHostMessage) => void,
   endpoints: StreamlitEndpoints
 ): void {
+  const request = ++latestRequest
+
   const setFavicon = (imageUrl: string): void => {
     overwriteFavicon(imageUrl)
+    releaseFavicon?.()
+    releaseFavicon = undefined
     sendMessageToHost({
       type: "SET_PAGE_FAVICON",
       favicon: imageUrl,
     })
+  }
+
+  const setMediaFavicon = async (): Promise<void> => {
+    let media: ResolvedMediaURL = { url: endpoints.buildMediaURL(favicon) }
+    if (endpoints.resolveMediaURL) {
+      try {
+        media = await endpoints.resolveMediaURL(favicon)
+      } catch (error) {
+        LOG.error(`Failed to load ${favicon}`, error)
+      }
+    }
+    if (request !== latestRequest) {
+      media.release?.()
+      return
+    }
+    setFavicon(media.url)
+    releaseFavicon = media.release
   }
 
   // Check for material icon first (synchronous, no emoji extraction needed)
@@ -75,16 +109,16 @@ export function handleFavicon(
           return
         }
         // Not a valid shortcode, treat as URL
-        setFavicon(endpoints.buildMediaURL(favicon))
+        void setMediaFavicon()
         return
       })
       .catch(() => {
         // Error loading node-emoji, treat as URL
-        setFavicon(endpoints.buildMediaURL(favicon))
+        void setMediaFavicon()
       })
   } else {
     // Not a shortcode pattern, treat as URL
-    setFavicon(endpoints.buildMediaURL(favicon))
+    void setMediaFavicon()
   }
 }
 

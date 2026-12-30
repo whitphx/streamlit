@@ -22,6 +22,7 @@ import { isNullOrEmptyString } from "@streamlit/utils"
 import { DynamicIcon } from "~lib/components/shared/Icon/DynamicIcon"
 import { useCrossOriginAttribute } from "~lib/hooks/useCrossOriginAttribute"
 import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+import { useMediaURL } from "~lib/hooks/useMediaURL"
 import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 
 import {
@@ -39,12 +40,29 @@ interface ChatMessageAvatarProps {
   endpoints: StreamlitEndpoints
 }
 
+function AvatarImage({
+  avatar,
+  endpoints,
+}: Readonly<{ avatar: string; endpoints: StreamlitEndpoints }>): ReactElement {
+  const crossOrigin = useCrossOriginAttribute(avatar)
+  const src = useMediaURL(avatar, endpoints.buildMediaURL(avatar))
+
+  return (
+    <StyledAvatarImage
+      data-testid="stChatMessageAvatarImage"
+      src={src}
+      // Decorative: speaker identity is on the content region (role=group).
+      alt=""
+      crossOrigin={crossOrigin}
+    />
+  )
+}
+
 function ChatMessageAvatar(
   props: Readonly<ChatMessageAvatarProps>
 ): ReactElement {
   const { avatar, avatarType, name, endpoints } = props
   const theme = useEmotionTheme()
-  const crossOrigin = useCrossOriginAttribute(avatar)
 
   if (!isNullOrEmptyString(avatar)) {
     switch (avatarType) {
@@ -52,15 +70,7 @@ function ChatMessageAvatar(
         // Fall through to default avatar
         break
       case BlockProto.ChatMessage.AvatarType.IMAGE:
-        return (
-          <StyledAvatarImage
-            data-testid="stChatMessageAvatarImage"
-            src={endpoints.buildMediaURL(avatar)}
-            // Decorative: speaker identity is on the content region (role=group).
-            alt=""
-            crossOrigin={crossOrigin}
-          />
-        )
+        return <AvatarImage avatar={avatar} endpoints={endpoints} />
       case BlockProto.ChatMessage.AvatarType.EMOJI:
         return (
           <StyledAvatarBackground aria-hidden="true">

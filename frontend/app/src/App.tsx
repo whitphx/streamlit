@@ -3622,6 +3622,7 @@ export class App extends PureComponent<Props, State> {
         showErrorLinks={this.state.showErrorLinks}
         disableDataExport={this.state.disableDataExport}
         backendOperationClient={this.backendOperationClient}
+        resolveMediaURL={this.endpoints.resolveMediaURL}
         // In-error "install skills" callout. Gated on the server's
         // recommendation plus localhost/embed (consistent with the exception
         // box's own AI-links gate), not-yet-installed-this-session, and not

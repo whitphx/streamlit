@@ -23,6 +23,13 @@ type FileUploadClientConfig = {
   headers: Record<string, string>
 }
 
+/** A media URL that the browser can use, such as an object URL. */
+export interface ResolvedMediaURL {
+  url: string
+  /** Called once the URL is no longer used, e.g. to revoke an object URL. */
+  release?: () => void
+}
+
 /** Exposes non-websocket endpoints used by the frontend. */
 export interface StreamlitEndpoints {
   /**
@@ -82,6 +89,16 @@ export interface StreamlitEndpoints {
    * the media file from the connected Streamlit instance.
    */
   buildMediaURL(url: string): string
+
+  /**
+   * Load a media file for a host that runs the app without a Streamlit server,
+   * so that the browser can't request the URL from `buildMediaURL`.
+   * Leave it undefined if the browser can.
+   * @param url the URL as sent by the app, e.g. "/media/abc.png", an
+   * "/app/static/" path, or an external URL. Resolve with URLs that the browser
+   * can request itself unchanged.
+   */
+  resolveMediaURL?(this: void, url: string): Promise<ResolvedMediaURL>
 
   /**
    * Construct a URL for a download file.

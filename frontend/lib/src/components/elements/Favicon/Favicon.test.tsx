@@ -55,6 +55,42 @@ describe("Favicon element", () => {
     })
   })
 
+  it("uses the resolved URL and releases it once replaced", async () => {
+    const release = vi.fn()
+    const resolving = mockEndpoints({
+      buildMediaURL,
+      resolveMediaURL: vi
+        .fn()
+        .mockResolvedValue({ url: "blob:icon", release }),
+    })
+
+    handleFavicon("/media/icon.png", vi.fn(), resolving)
+    await vi.waitFor(() => expect(getFaviconHref()).toBe("blob:icon"))
+    expect(release).not.toHaveBeenCalled()
+
+    handleFavicon("emoji:🍕", vi.fn(), resolving)
+    expect(release).toHaveBeenCalledOnce()
+  })
+
+  it("doesn't replace a newer favicon with one that loads late", async () => {
+    const { promise, resolve: finish } = Promise.withResolvers<{
+      url: string
+      release: () => void
+    }>()
+    const release = vi.fn()
+
+    handleFavicon(
+      "/media/icon.png",
+      vi.fn(),
+      mockEndpoints({ buildMediaURL, resolveMediaURL: () => promise })
+    )
+    handleFavicon(":material/flag:", vi.fn(), endpoints)
+    finish({ url: "blob:late", release })
+
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce())
+    expect(getFaviconHref()).toBe(FLAG_MATERIAL_ICON_URL)
+  })
+
   it("accepts emojis directly", async () => {
     handleFavicon("emoji:🍕", vi.fn(), endpoints)
     // Wait for async operation to complete

@@ -22,6 +22,7 @@ import type { Audio as AudioProto } from "@streamlit/protobuf"
 import { isNullOrEmptyString } from "@streamlit/utils"
 
 import { useCrossOriginAttribute } from "~lib/hooks/useCrossOriginAttribute"
+import { useMediaURL } from "~lib/hooks/useMediaURL"
 import type { StreamlitEndpoints } from "~lib/StreamlitEndpoints"
 import type { WidgetStateManager as ElementStateManager } from "~lib/WidgetStateManager"
 
@@ -155,7 +156,7 @@ function Audio({
   }, [loop, startTime])
 
   const crossOrigin = useCrossOriginAttribute(element.url)
-  const uri = endpoints.buildMediaURL(element.url)
+  const uri = useMediaURL(element.url, endpoints.buildMediaURL(element.url))
 
   const handleAudioError = (
     e: React.SyntheticEvent<HTMLAudioElement>

@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 import { Video as VideoProto } from "@streamlit/protobuf"
 
+import { MediaResolverContext } from "~lib/components/core/MediaResolverContext"
 import * as UseResizeObserver from "~lib/hooks/useResizeObserver"
 import { mockEndpoints } from "~lib/mocks/mocks"
 import { render, renderWithContexts } from "~lib/test_util"
@@ -448,6 +449,29 @@ describe("Video Element", () => {
         "https://mock.subtitle.url2",
         "Video Subtitle"
       )
+    })
+
+    it("checks only the resolved subtitle src", async () => {
+      const props = getProps({ subtitles: [{ url: "/media/a.vtt" }] })
+      const resolve = vi.fn((url: string) =>
+        Promise.resolve({ url: `blob:${url}` })
+      )
+      render(
+        <MediaResolverContext.Provider value={resolve}>
+          <Video {...props} />
+        </MediaResolverContext.Provider>
+      )
+      expect(props.endpoints.checkSourceUrlResponse).not.toHaveBeenCalled()
+
+      await waitFor(() =>
+        expect(screen.getByTestId("stVideoSubtitle")).toHaveAttribute(
+          "src",
+          "blob:/media/a.vtt"
+        )
+      )
+      expect(
+        props.endpoints.checkSourceUrlResponse
+      ).toHaveBeenCalledExactlyOnceWith("blob:/media/a.vtt", "Video Subtitle")
     })
 
     it("does not call checkSourceUrlResponse if there are no subtitles", () => {
